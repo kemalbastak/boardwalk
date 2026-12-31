@@ -251,7 +251,8 @@ fn tokens_stay_out_of_storage_and_replies() {
         h.storage(),
         h.tab_messages(),
         h.view_messages()
-    );
+    )
+    .replace('\\', "");
     assert!(
         !seen.contains("Basic") && !seen.contains("\"tok\"") && !seen.contains("me@x.co"),
         "{seen}"
