@@ -261,6 +261,7 @@ fn uncommitted_changes_move_only_after_yes() {
         ("feature/x".into(), changes.clone())
     );
     assert_eq!(repo.branches(), ["feature/x", "main"]);
+    assert_eq!(h.tasks().last().unwrap().reports, []);
 
     assert_eq!(
         states(&start(&h, json!({ "carry": true }))),
@@ -332,6 +333,7 @@ fn a_failed_step_does_not_stop_the_next() {
     });
     assert_eq!(states(&start(&h, json!({}))), ["done", "fail", "done"]);
     assert_eq!(h.agent_tasks().len(), 1);
+    assert_eq!(h.tasks().last().unwrap().reports.len(), 2);
 
     h.on_fetch(|r| respond(r, "new"));
     let h = h.with_capabilities(&GRANTED[..5]);
@@ -379,13 +381,14 @@ fn budget_is_renewed_and_a_second_start_repeats_nothing() {
     let first = start(&h, json!({}));
     assert_eq!(states(&first), ["done", "done", "done"], "{first}");
     let report = |done, text: &str| (done, Some(3), Some(text.to_owned()));
-    assert_eq!(
-        h.tasks().last().unwrap().reports,
-        [report(1, "Branch ready"), report(2, "Card status done")]
-    );
+    let renewed = [report(1, "Branch ready"), report(2, "Card status done")];
+    assert_eq!(h.tasks().last().unwrap().reports, renewed);
 
     let second = start(&h, json!({}));
     assert_eq!(states(&second)[..2], ["skip", "skip"], "{second}");
+    assert_eq!(h.tasks().last().unwrap().reports, renewed);
+    start(&h, json!({ "branch": "", "agentBranch": true }));
+    assert_eq!(h.tasks().last().unwrap().reports, renewed);
     assert_eq!(
         (posts(&h), repo.branches()),
         (1, vec!["APP-7-x".to_owned(), "main".to_owned()])
