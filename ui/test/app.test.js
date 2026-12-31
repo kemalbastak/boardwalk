@@ -169,6 +169,14 @@ it("a refused login opens the form", async () => {
   expect(wrapper.find("[aria-label='Connect Jira']").exists()).toBe(false);
 });
 
+it("sample data is not called a prototype", async () => {
+  const { wrapper } = await openApp({ init: signedOut });
+  await click(wrapper, "Try with sample data");
+
+  expect(wrapper.find(".demo").text()).toContain("Sample data. Not connected to a task app, Git or an agent.");
+  expect(wrapper.text()).not.toMatch(/prototype/i);
+});
+
 it("another problem keeps the board reachable", async () => {
   const replies = { init: { ...init, problem: offline.message }, load };
   const { wrapper } = await openApp(replies);
@@ -418,6 +426,50 @@ it("start sends what is on screen", async () => {
   expect(wrapper.findAll(".steps li").map((s) => s.text())).toEqual(["Created it.", "Moved it.", "Task is ready."]);
 });
 
+describe("a login refused while the board is open", () => {
+  const refusal = "Jira rejected the sign-in. Check your credentials.";
+  const refused = { ...init, me: null, rejected: true, problem: refusal };
+  const form = (wrapper) => wrapper.find("[aria-label='Connect Jira']");
+
+  it.each([
+    ["load", (wrapper) => click(wrapper, "Refresh")],
+    ["issue", (wrapper) => openCard(wrapper, "APP-2")],
+    ["move", (wrapper) => drop(wrapper, "APP-2", "Done")],
+    ["start", (wrapper) => click(wrapper, startButton)],
+    ["open", (wrapper) => click(wrapper, "Open in Jira")],
+  ])("opens the form and keeps the board: %s", async (op, act) => {
+    const replies = { init, load: threeColumns, issue: details(), connect: null, boards };
+    const { wrapper, sent } = await openApp(replies);
+    await openCard(wrapper);
+
+    Object.assign(replies, { init: refused, [op]: new Error(refusal) });
+    await act(wrapper);
+    expect(alert(wrapper).text()).toBe(refusal);
+    expect(form(wrapper).exists()).toBe(true);
+    expect(document.activeElement).toBe(wrapper.find("#site").element);
+
+    Object.assign(replies, { init, load: threeColumns });
+    await click(wrapper, "Connect Jira");
+    await click(wrapper, "Back to Boardwalk");
+    expect(columnOf(wrapper, "APP-1")).toBe("To Do");
+    expect([sent("disconnect"), sent("selectBoard")]).toEqual([[], []]);
+  });
+
+  it("doesn't take the user out of the board picker", async () => {
+    const held = Promise.withResolvers();
+    const replies = { init, load: threeColumns, boards };
+    const { wrapper } = await openApp(replies);
+    Object.assign(replies, { init: () => held.promise, load: new Error(refusal) });
+    await click(wrapper, "Refresh");
+    await click(wrapper, "Change board");
+    held.resolve(refused);
+    await flushPromises();
+
+    expect(form(wrapper).exists()).toBe(false);
+    expect(wrapper.text()).toContain("Second board");
+  });
+});
+
 it.each([
   ["origin/main", "origin/main"],
   ["", "No main branch found, enter one"],
@@ -472,6 +524,32 @@ it("drafts and reset cover both fields", async () => {
   await click(wrapper, "Reset to template");
   expect(fields()).toEqual(["Create the branch by my rule.", "Work on APP-1."]);
   expect(named(wrapper, "Reset to template")).toBeUndefined();
+});
+
+describe("a failed step is reported after the user left the card", () => {
+  const steps = [
+    { name: "branch", state: "done", text: "Created it." },
+    { name: "status", state: "fail", text: "The card didn't move." },
+    { name: "agent", state: "fail", text: "Couldn't create the task." },
+  ];
+
+  it.each([
+    ["another card is open", ({ wrapper }) => openCard(wrapper, "APP-2")],
+    ["the panel is closed", ({ wrapper }) => click(wrapper, "Close")],
+    ["the board picker is open", ({ wrapper }) => click(wrapper, "Change board")],
+    ["the board changed elsewhere", ({ push }) => push({ op: "selectBoard" })],
+  ])("%s", async (_, leave) => {
+    const held = Promise.withResolvers();
+    const app = await openApp({ init, load: threeColumns, issue: ({ key }) => details({ key }), boards, start: () => held.promise });
+    await openCard(app.wrapper);
+    await click(app.wrapper, startButton);
+    await leave(app);
+    held.resolve({ steps, moved: null, current: "APP-1-first-card" });
+    await flushPromises();
+
+    expect(alert(app.wrapper).text()).toContain("APP-1: The card didn't move. Couldn't create the task.");
+    expect(app.wrapper.find(".steps").exists()).toBe(false);
+  });
 });
 
 it("uncommitted files are asked about", async () => {

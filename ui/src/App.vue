@@ -33,7 +33,7 @@ function setLayout(v) {
   layout.value = v;
   if (!docked.value) store.set("boardwalk-view", v);
 }
-// Docked: the side panel behind the tool window icon. In a browser the prototype imitates it.
+// Docked: the side panel behind the tool window icon. In a browser the preview imitates it.
 const docked = ref(false);
 function dock(on) {
   docked.value = on;
@@ -96,6 +96,13 @@ async function refocus(from) {
   (again || panel.value || root.value)?.focus();
 }
 
+function adopt(s) {
+  apps.value = s.trackers;
+  me.value = s.me;
+  board.value = s.board;
+  appId.value = s.board?.tracker || s.trackers.find((t) => t.connected)?.id || s.trackers[0].id;
+  signIn.value = Boolean(s.rejected);
+}
 const init = () =>
   run(async () => {
     const s = await call("init").catch((e) => {
@@ -103,11 +110,7 @@ const init = () =>
       throw e;
     });
     if (s.panel && !docked.value) dock(true);
-    apps.value = s.trackers;
-    me.value = s.me;
-    board.value = s.board;
-    appId.value = s.board?.tracker || s.trackers.find((t) => t.connected)?.id || s.trackers[0].id;
-    signIn.value = Boolean(s.rejected);
+    adopt(s);
     if (s.problem) {
       view.value = s.rejected ? "setup" : "failed";
       throw new Error(s.problem);
@@ -116,10 +119,26 @@ const init = () =>
     await showBoards();
   });
 
+// For ops that use the task app of the open board.
+const ask = (op, args) =>
+  call(op, args).catch((e) => {
+    checkLogin();
+    throw e;
+  });
+// An error reply is only text; `init` knows whether the stored login was refused.
+async function checkLogin() {
+  const s = await call("init").catch(() => null);
+  if (!s?.rejected || demo.value || view.value === "setup") return;
+  adopt(s);
+  view.value = "setup";
+  fail(s.problem);
+  openForm();
+}
+
 async function load() {
   if (view.value !== "failed") view.value = "board";
   try {
-    const got = await call("load");
+    const got = await ask("load");
     Object.assign(data, got, { issues: overlay(got.issues, held, Date.now()) });
   } catch (e) {
     if (!loaded.value && view.value === "board") view.value = "failed";
@@ -295,7 +314,7 @@ async function move(key, column) {
   saving.value = key;
   patch(key, { statusId: column.statuses[0] });
   try {
-    own = { key, moved: await call("move", { key, statuses: column.statuses }) };
+    own = { key, moved: await ask("move", { key, statuses: column.statuses }) };
     apply(own);
   } catch (e) {
     // A reload may have replaced the card meanwhile; its status is newer than `before`.
@@ -315,7 +334,7 @@ async function show(key) {
   result.value = carry.value = null;
   error.value = "";
   try {
-    const got = await call("issue", { key });
+    const got = await ask("issue", { key });
     if (openKey.value !== key) return;
     open.value = got;
     const draft = drafts.get(key);
@@ -361,11 +380,12 @@ async function start(withChanges = false) {
   const key = openKey.value;
   const from = document.activeElement;
   let own = null;
+  let problem = "";
   starting.value = true;
   carry.value = null;
   error.value = "";
   try {
-    const r = await call("start", { key, branch: branch.value, base: base.value, agentBranch: byAgent.value, prompt: prompt.value, carry: withChanges });
+    const r = await ask("start", { key, branch: branch.value, base: base.value, agentBranch: byAgent.value, prompt: prompt.value, carry: withChanges });
     if (r.needsCarry) {
       if (openKey.value === key) carry.value = r;
       return;
@@ -373,15 +393,20 @@ async function start(withChanges = false) {
     own = { key, moved: r.moved, current: r.current };
     apply(own);
     if (openKey.value === key) result.value = r;
+    problem = r.steps.filter((s) => s.state === "fail").map((s) => s.text).join(" ");
   } catch (e) {
-    fail(`${key}: ${e.message}`);
+    problem = e.message;
   } finally {
     starting.value = false;
     settle(own);
+    // Last, because a changed board clears the error. Failed steps are listed in the card's own panel.
+    const listed = own && openKey.value === key && view.value === "board";
+    if (problem && !listed) fail(`${key}: ${problem}`);
     refocus(from);
   }
 }
-const act = (op, args) => run(() => call(op, args));
+const act = (op) => run(() => call(op));
+const openInApp = () => run(() => ask("open", { key: openKey.value }));
 
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "short" });
 const when = (at) => {
@@ -406,7 +431,7 @@ def stripe_webhook(request):
     return HttpResponse(status=200)</pre></div>
   <div ref="root" class="app" tabindex="-1" :class="{ docked }" @keydown.esc="openKey && !starting && close()">
     <p v-if="demo" class="demo">
-      Prototype with sample data. Not connected to a task app, Git or an agent.
+      Sample data. Not connected to a task app, Git or an agent.
       <button v-if="inIde" class="link" @click="leaveDemo">Connect a task app</button>
     </p>
 
@@ -558,7 +583,7 @@ def stripe_webhook(request):
           <template v-else>
             <div class="top">
               <TypeIcon :type="open.issue.type" /><b>{{ openKey }}</b>
-              <button v-if="!demo" class="square" :aria-label="`Open in ${tracker}`" :title="`Open in ${tracker}`" @click="act('open', { key: openKey })"><Icon name="open" /></button>
+              <button v-if="!demo" class="square" :aria-label="`Open in ${tracker}`" :title="`Open in ${tracker}`" @click="openInApp"><Icon name="open" /></button>
               <button class="square close" aria-label="Close" @click="close"><Icon name="close" /></button>
             </div>
             <h1>{{ open.issue.summary }}</h1>
