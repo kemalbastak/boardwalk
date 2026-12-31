@@ -13,13 +13,24 @@ activation = ["on-command:*"]
 [capabilities]
 required = ["project.read", "storage", "secrets"]
 # process:git: a branch per card. agents: prepare an unsent agent task.
-# net: one per task app; grant only the ones you use.
-optional = ["net:*.atlassian.net", "net:api.linear.app", "process:git", "agents"]
+# net: grant only the hosts for the way you connect.
+# net:auth.atlassian.com: "Sign in with Jira". net:mcp.atlassian.com: cards when signed in that way.
+optional = ["net:*.atlassian.net", "net:api.linear.app", "net:auth.atlassian.com", "net:mcp.atlassian.com", "process:git", "agents"]
 
 [[contributes.secrets]]
 name = "jira-auth"
 label = "Jira credentials"
 description = "Filled in by the board's connection form (a ready-made Authorization value). You don't need to enter it by hand."
+
+[[contributes.secrets]]
+name = "jira-access"
+label = "Jira sign-in: access token"
+description = "Filled in by “Sign in with Jira”. You don't need to enter it by hand."
+
+[[contributes.secrets]]
+name = "jira-refresh"
+label = "Jira sign-in: renewal token"
+description = "Filled in by “Sign in with Jira”. You don't need to enter it by hand."
 
 [[contributes.secrets]]
 name = "linear-auth"

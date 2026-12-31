@@ -1,6 +1,6 @@
 # Boardwalk (OpenIDEA plugin)
 
-Shows your board from Jira Cloud or Linear in OpenIDEA, as a board or as a sortable list. Filter by assignee or search, change status from either view, and see which card's branch you are on. One button on a card, in order:
+Shows your board from Jira Cloud or Linear in OpenIDEA, as a board or as a sortable list. Filter by assignee or search, change status from either view, and see which card's branch you are on. For Jira you sign in through your browser or use an API token. For Linear you use an API key. One button on a card, in order:
 
 1. Creates a branch for the card (or switches to it if it exists).
 2. Moves the card to "In Progress", or to the started status you name in the settings.
@@ -22,9 +22,12 @@ openidea-plugin link
 
 Then, in OpenIDEA:
 
-1. Settings > Plugins > Boardwalk > Review Permissions: grant the network permission for the task apps you use, plus Git and agents.
+1. Settings > Plugins > Boardwalk > Review Permissions: grant Git, agents and the network permissions for the way you connect. Sign in with Jira needs `auth.atlassian.com` and `mcp.atlassian.com`, a Jira API token needs `*.atlassian.net`, and Linear needs `api.linear.app`.
 2. Click the Boardwalk icon in the right tool window bar to open the side panel. For the full board in an editor tab, use the panel's "Open full board" button or Find Action > "Boardwalk: Open Board".
-3. Pick your task app and connect it. Linear needs a personal API key with read and write access (Settings > Security & access). Jira needs your address, email and an API token: create the token at id.atlassian.com > Security > API tokens with "Create API token" (not the one "with scopes").
+3. Pick your task app, connect it, then pick the board.
+   - Jira: press "Sign in with Jira", allow access on the page that opens in your browser, and pick the site if you are asked. There is nothing to copy. If that page shows an error, reload it. If that doesn't help, cancel and use an API token. A sign-in that isn't finished within 5 minutes ends.
+   - Jira with an API token: press "Use an API token instead" and enter your address, email and token. Create the token at id.atlassian.com > Security > API tokens with "Create API token" (not the one "with scopes"). Use this way if your company blocks the sign-in.
+   - Linear: enter a personal API key with read and write access (Settings > Security & access).
 
 ## Where the branch name and prompt come from
 
@@ -50,10 +53,19 @@ No AI is involved. Both come from templates, and you can edit both on the card b
 - If Jira requires fields for a move (such as Resolution) or rejects one, the card stays and the message names the field.
 - If the card can't be moved, the agent task is still prepared.
 - Acceptance criteria in their own Jira field are recognised by the name "Acceptance Criteria" or "Kabul kriteri".
+- A Jira browser sign-in renews itself when it expires.
+- With a browser sign-in, Atlassian's service gives the name of the status a move leads to but not its id, so Boardwalk matches it to your board by name. If a name doesn't single out one status on the board, dragging a card or changing its status can leave the card where it is, and the message lists the statuses Jira offers.
 
 ## Security
 
-- The token is kept in the system keychain. Requests only go to `*.atlassian.net` and `api.linear.app`. A new login is tested before it replaces the stored one.
+- Tokens and keys are kept in the system keychain. The plugin talks to Atlassian and Linear directly, with no server in between. A new login is tested before it replaces the stored one.
+- "Sign in with Jira" asks to see who you are, to stay signed in, and to read and change Jira work items. It asks for no delete or admin access and for no other Atlassian product. Boardwalk moves a card only when you drag it, change its status or start work on it.
+- To revoke a browser sign-in, choose "Change board", then "Disconnect Jira". If Atlassian doesn't confirm it, Boardwalk says so, and you can remove Boardwalk under connected apps in your Atlassian account.
+- Requests only go to these hosts, and you need only the ones for the way you connect:
+  - `auth.atlassian.com`: signing in with Jira.
+  - `mcp.atlassian.com`: Atlassian's MCP service, used to sign in and then to load and move cards.
+  - `*.atlassian.net`: Jira with an API token.
+  - `api.linear.app`: Linear.
 - Other people write card text, and it goes to the agent. The prompt keeps it in a marked block and warns the agent about it, which doesn't guarantee that the agent complies. A new agent task may run commands without asking. Read the prompt before sending and choose a mode that asks for approval.
 - The package is unsigned, so OpenIDEA can't check who built it. Install only a file from someone you trust.
 
@@ -71,10 +83,14 @@ Each app is one file in `src/trackers/`. `mod.rs` describes the interface.
 2. In `mod.rs`, add the `mod` line and the line in `ALL`.
 3. Add its `net:` permission and its secret to `plugin.toml`.
 
+A browser sign-in is optional. To offer one, set `Spec.browser` to a `Browser` (`rovo.rs` is Jira's), whose `open` gives the `Tracker` to use after that sign-in, and add its hosts and its two secrets to `plugin.toml`. Without one, leave it `None`.
+
 The board, list, connection form, branch and agent flow need no change. Trello and YouTrack are planned.
 
 ## Limits
 
-Jira Cloud and Linear, one account of each. Each project uses one board. No writing comments, creating cards or swimlanes. Jira API tokens "with scopes" don't work. A board shows up to 1,000 cards (on a Jira board with sprints, up to 1,000 per active sprint) and says when some are left out. Jira card lists use the new `/rest/software/1.0` addresses.
+Jira Cloud and Linear, one account of each. Each project uses one board. No writing comments, creating cards or swimlanes. The browser sign-in is for Jira only. Linear uses an API key. Signed in through the browser, loading and moving cards depend on Atlassian's MCP service. Jira API tokens "with scopes" don't work.
+
+A board shows up to 1,000 cards and says when some are left out. On a Jira board with sprints, an API token loads up to 1,000 per active sprint, and a browser sign-in up to 1,000 in total. With an API token, Jira card lists use the new `/rest/software/1.0` addresses.
 
 Not affiliated with Atlassian or Linear.
