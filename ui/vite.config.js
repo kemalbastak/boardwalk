@@ -7,4 +7,5 @@ export default defineConfig({
   base: "./",
   plugins: [vue(), viteSingleFile()],
   build: { outDir: "../web", emptyOutDir: true },
+  test: { environment: "happy-dom" },
 });
