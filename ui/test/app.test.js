@@ -252,6 +252,46 @@ it("a refused new login leaves the old one and empties the password", async () =
   expect(named(wrapper, "Disconnect Jira")).toBeDefined();
 });
 
+describe("a reply that arrives after another app was picked", () => {
+  const both = { ...noBoard, trackers: [jira, { ...linear, connected: true }] };
+  const state = (wrapper, name) => wrapper.findAll("[aria-label='Task app'] button").find((b) => b.text().startsWith(name)).find("small").text();
+
+  it("connects the app it was sent for", async () => {
+    const held = Promise.withResolvers();
+    const { wrapper, sent } = await openApp({ init: signedOut, connect: () => held.promise });
+    await click(wrapper, "Connect Jira");
+    await pickApp(wrapper, "Linear");
+    held.resolve(null);
+    await flushPromises();
+
+    expect([state(wrapper, "Jira"), state(wrapper, "Linear")]).toEqual(["Connected", "Set up"]);
+    expect(wrapper.find("[aria-label='Connect Linear']").exists()).toBe(true);
+    expect(sent("boards")).toEqual([]);
+  });
+
+  it("disconnects the app it was sent for", async () => {
+    const held = Promise.withResolvers();
+    const { wrapper } = await openApp({ init: both, boards, disconnect: () => held.promise });
+    await click(wrapper, "Disconnect Jira");
+    await pickApp(wrapper, "Linear");
+    held.resolve(null);
+    await flushPromises();
+
+    expect([state(wrapper, "Jira"), state(wrapper, "Linear")]).toEqual(["Set up", "Connected"]);
+    expect(wrapper.text()).toContain("Second board");
+  });
+
+  it("never lists the other app's boards", async () => {
+    const held = Promise.withResolvers();
+    const { wrapper } = await openApp({ init: both, boards: ({ tracker }) => (tracker === "jira" ? held.promise : new Promise(() => {})) });
+    await pickApp(wrapper, "Linear");
+    held.resolve(boards);
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain("Second board");
+  });
+});
+
 it("each app has its own form", async () => {
   const { wrapper } = await openApp({ init: signedOut });
   const inputs = () => wrapper.findAll(".fields label").map((l) => [l.text(), l.find("input").attributes("type")]);

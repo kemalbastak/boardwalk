@@ -12,8 +12,9 @@ const busy = ref(false);
 const me = ref(null);
 const apps = ref([]); // task apps the plugin knows
 const appId = ref("");
-const app = computed(() => apps.value.find((t) => t.id === appId.value));
-const tracker = computed(() => apps.value.find((t) => t.id === board.value?.tracker)?.name || "");
+const appOf = (id) => apps.value.find((t) => t.id === id);
+const app = computed(() => appOf(appId.value));
+const tracker = computed(() => appOf(board.value?.tracker)?.name || "");
 const board = ref(null);
 const data = reactive({ columns: [], issues: [], sprint: "", usesSprints: true, truncated: false, current: "" });
 const loaded = ref(false); // `data` holds the cards of `board`
@@ -126,7 +127,10 @@ function unload() {
 async function showBoards() {
   view.value = "setup";
   boards.value = null;
-  if (app.value.connected && !signIn.value) boards.value = await call("boards", { tracker: appId.value, query: boardQuery.value });
+  if (!app.value.connected || signIn.value) return;
+  const id = appId.value;
+  const list = await call("boards", { tracker: id, query: boardQuery.value });
+  if (appId.value === id) boards.value = list;
 }
 function search() {
   if (!busy.value) run(showBoards);
@@ -153,10 +157,12 @@ function cancelForm() {
 function connect() {
   if (busy.value) return;
   run(async () => {
-    const args = { ...form, tracker: appId.value };
+    const id = appId.value;
+    const args = { ...form, tracker: id };
     for (const f of app.value.fields) if (f.type === "password") form[f.id] = "";
     await call("connect", args);
-    app.value.connected = true;
+    appOf(id).connected = true;
+    if (appId.value !== id) return;
     signIn.value = false;
     await showBoards();
   });
@@ -183,10 +189,11 @@ function leaveDemo() {
 }
 const disconnect = () =>
   run(async () => {
-    await call("disconnect", { tracker: appId.value });
-    app.value.connected = false;
+    const id = appId.value;
+    await call("disconnect", { tracker: id });
+    appOf(id).connected = false;
     unload();
-    boards.value = null;
+    if (appId.value === id) boards.value = null;
   });
 
 const visible = computed(() => {
