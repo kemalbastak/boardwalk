@@ -384,14 +384,12 @@ pub fn start(project: &Project, tracker: &dyn Tracker, issue: &Value, req: &Requ
         steps.push(step("status", "skip", format!("The card is already “{}”.", issue["status"].as_str().unwrap_or(""))));
     } else {
         let result = tracker.moves(key).map_err(|f| f.message).and_then(|all| {
-            let to = pick_start(&all, &opt.status)?.clone();
-            move_card(tracker, key, &to).map_err(|f| f.message)?;
-            Ok(to)
+            move_card(tracker, key, pick_start(&all, &opt.status)?).map_err(|f| f.message)
         });
         steps.push(match result {
-            Ok(to) => {
-                moved = json!({ "statusId": to.status_id, "status": to.status, "category": to.category });
-                step("status", "done", format!("Moved the card to “{}”.", to.status))
+            Ok(now) => {
+                moved = json!({ "statusId": now.status_id, "status": now.status, "category": now.category });
+                step("status", "done", format!("Moved the card to “{}”.", now.status))
             }
             Err(why) => step("status", "fail", why),
         });

@@ -6,7 +6,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use openidea_plugin::Error;
 use serde_json::{Map, Value, json};
 
-use super::{Failure, Field, Login, Move, Spec, Tracker, adf, array, request};
+use super::{Failure, Field, Login, Move, Moved, Spec, Tracker, adf, array, outgoing, request};
 
 const FIELDS: &str = "summary,status,assignee,priority,issuetype,updated,labels,parent";
 const PAGE: usize = 100;
@@ -26,6 +26,7 @@ pub const SPEC: Spec = Spec {
     help: "Create the token at id.atlassian.com > Security > API tokens with “Create API token”.",
     login,
     open: |login| Box::new(Jira { login }),
+    browser: None,
 };
 
 struct Jira {
@@ -50,7 +51,7 @@ pub fn site(raw: &str) -> Result<String, Error> {
     Ok(host)
 }
 
-fn encode(text: &str) -> String {
+pub(super) fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -108,7 +109,8 @@ impl Jira {
                 url.push_str(&format!("&jql={}", encode(jql)));
             }
             if !token.is_empty() {
-                url.push_str(&format!("&nextPageToken={}", encode(&token)));
+                let token = encode(outgoing(SPEC.name, &token)?);
+                url.push_str(&format!("&nextPageToken={token}"));
             }
             let page = self.get(&url)?;
             for raw in page["issues"].as_array().into_iter().flatten() {
@@ -136,7 +138,8 @@ impl Tracker for Jira {
     }
 
     fn boards(&self, query: &str) -> Result<Value, Failure> {
-        let found = self.get(&format!("/rest/agile/1.0/board?maxResults=50&name={}", encode(query)))?;
+        let name = encode(outgoing(SPEC.name, query)?);
+        let found = self.get(&format!("/rest/agile/1.0/board?maxResults=50&name={name}"))?;
         Ok(found["values"]
             .as_array()
             .into_iter()
@@ -218,9 +221,10 @@ impl Tracker for Jira {
         Ok(array(&raw["transitions"]).iter().filter_map(read_move).collect())
     }
 
-    fn apply(&self, key: &str, to: &Move) -> Result<(), Failure> {
-        self.send("POST", &format!("/rest/api/3/issue/{}/transitions", encode(key)), Some(json!({ "transition": { "id": to.id } })))
-            .map(drop)
+    fn apply(&self, key: &str, to: &Move) -> Result<Moved, Failure> {
+        let id = outgoing(SPEC.name, &to.id)?;
+        self.send("POST", &format!("/rest/api/3/issue/{}/transitions", encode(key)), Some(json!({ "transition": { "id": id } })))
+            .map(|_| Moved::from(to))
             .map_err(|failure| self.name_fields(key, failure))
     }
 }

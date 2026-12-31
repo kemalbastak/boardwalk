@@ -9,7 +9,7 @@ use openidea_plugin::views::{View, ViewEvent, Viewport, Views, WebTab};
 use openidea_plugin::{Error, Invocation, Plugin, Project, host, register_plugin};
 use serde_json::{Value, json};
 
-use trackers::{Tracker, move_card};
+use trackers::{Move, Tracker, move_card};
 
 const TAB: &str = "board";
 const TAB_KEY: &str = "main";
@@ -104,7 +104,8 @@ fn chosen(ctx: &Invocation) -> Result<Option<Value>, Error> {
 /// The task app of this project's board.
 fn client(ctx: &Invocation) -> Result<Box<dyn Tracker>, Error> {
     let board = chosen(ctx)?.ok_or("Choose a board first.")?;
-    trackers::find(board["tracker"].as_str().unwrap_or(""))?.client()
+    trackers::find(board["tracker"].as_str().unwrap_or(""))?
+        .client(board["id"].as_str().unwrap_or(""))
 }
 
 /// What the other surface has to know after `op` succeeded with `data`; `None` if nothing changed.
@@ -127,6 +128,22 @@ fn changed(op: &str, args: &Value, data: &Value) -> Option<Value> {
     Some(event)
 }
 
+fn warned(warning: Option<String>) -> Value {
+    json!({ "warning": warning })
+}
+
+/// Why none of the moves `all` is known to lead to the wanted column.
+fn no_way(app: &str, all: &[Move]) -> String {
+    if all.iter().any(|t| t.status_id.is_empty()) {
+        let names: Vec<&str> = all.iter().map(|t| t.status.as_str()).collect();
+        return format!(
+            "It isn't clear which move leads to that column, so the card stays where it is. {app} offers: {}.",
+            names.join(", ")
+        );
+    }
+    format!("The {app} workflow doesn't allow moving this card to that column.")
+}
+
 fn answer(op: &str, args: &Value, ctx: &Invocation, task: &host::Task) -> Result<Value, Error> {
     let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_owned();
     let key = || match text("key") {
@@ -139,7 +156,7 @@ fn answer(op: &str, args: &Value, ctx: &Invocation, task: &host::Task) -> Result
             let board = chosen(ctx)?;
             let mut state = json!({ "trackers": apps, "board": board, "me": null, "rejected": false });
             if let Some(spec) = board.and_then(|b| trackers::find(b["tracker"].as_str()?).ok()).filter(|spec| spec.connected()) {
-                match spec.client()?.me() {
+                match spec.client("")?.me() {
                     Ok(me) => state["me"] = me,
                     // An expired token must not hide the way to reconnect.
                     Err(e) => {
@@ -150,9 +167,9 @@ fn answer(op: &str, args: &Value, ctx: &Invocation, task: &host::Task) -> Result
             }
             Ok(state)
         }
-        "connect" => trackers::find(&text("tracker"))?.connect(&text).map(|()| Value::Null),
-        "disconnect" => trackers::find(&text("tracker"))?.disconnect().map(|()| Value::Null),
-        "boards" => Ok(trackers::find(&text("tracker"))?.client()?.boards(&text("query"))?),
+        "connect" => trackers::find(&text("tracker"))?.connect(&text).map(warned),
+        "disconnect" => trackers::find(&text("tracker"))?.disconnect().map(warned),
+        "boards" => Ok(trackers::find(&text("tracker"))?.client("")?.boards(&text("query"))?),
         "selectBoard" => {
             let (spec, id) = (trackers::find(&text("tracker"))?, text("id"));
             if id.is_empty() {
@@ -177,14 +194,14 @@ fn answer(op: &str, args: &Value, ctx: &Invocation, task: &host::Task) -> Result
         }
         "move" => {
             let (tracker, key) = (client(ctx)?, key()?);
-            let wanted: Vec<&str> = args["statuses"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let wanted: Vec<&str> = args["statuses"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|id| !id.is_empty()).collect();
             let all = tracker.moves(&key)?;
             let to = wanted
                 .iter()
                 .find_map(|id| all.iter().find(|t| t.status_id == *id))
-                .ok_or_else(|| format!("The {} workflow doesn't allow moving this card to that column.", tracker.name()))?;
-            move_card(tracker.as_ref(), &key, to)?;
-            Ok(json!({ "statusId": to.status_id, "status": to.status, "category": to.category }))
+                .ok_or_else(|| no_way(tracker.name(), &all))?;
+            let moved = move_card(tracker.as_ref(), &key, to)?;
+            Ok(json!({ "statusId": moved.status_id, "status": moved.status, "category": moved.category }))
         }
         "start" => {
             let project = ctx.project().ok_or("Open a project first.")?;

@@ -284,3 +284,4 @@ fn graphql_errors_with_status_200_are_errors() {
 }
 
 mod login;
+mod signin;

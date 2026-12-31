@@ -420,3 +420,80 @@ fn a_403_shows_a_reason() {
         assert_eq!(call(&h, "load", json!({}))["error"], text);
     }
 }
+
+#[test]
+fn a_placeholder_in_a_reply_is_never_sent() {
+    const PLACEHOLDER: &str = "{{secret:linear-auth}}";
+    let refused = |h: &MockHost, app: &str, op: &str, args: Value, sent: usize| {
+        let before = h.requests().len();
+        let r = call(h, op, args);
+        assert_eq!(
+            r["error"],
+            format!("{app} sent an unexpected response."),
+            "{op}: {r}"
+        );
+        assert_eq!(h.requests().len() - before, sent, "{app} {op}");
+    };
+
+    let (jira, _) = setup("new", "");
+    jira.set_secret("linear-auth", LINEAR_KEY);
+    jira.on_fetch(|r| match r.url.as_str() {
+        url if url.contains("/sprint/9/issue") => ok(json!({
+            "issues": [], "nextPageToken": PLACEHOLDER, "isLast": url.contains("nextPageToken")
+        })),
+        url if url.contains("/transitions") && r.method == "GET" => ok(json!({
+            "transitions": [{ "id": PLACEHOLDER, "to": { "id": "3", "name": "In Review" } }]
+        })),
+        url if url.contains("/board?") => ok(json!({ "values": [] })),
+        _ => respond(r, "new"),
+    });
+    refused(&jira, "Jira", "load", json!({}), 3);
+    let to_review = json!({ "key": "APP-7", "statuses": ["3"] });
+    refused(&jira, "Jira", "move", to_review, 1);
+    let search = |tracker: &str| json!({ "tracker": tracker, "query": PLACEHOLDER });
+    refused(&jira, "Jira", "boards", search("jira"), 0);
+
+    let linear = new_linear();
+    linear.on_fetch(|_| {
+        ok(json!({ "data": {
+            "team": { "states": { "nodes": [] } }, "teams": { "nodes": [] },
+            "issues": { "nodes": [], "pageInfo": { "hasNextPage": true, "endCursor": PLACEHOLDER } } } }))
+    });
+    refused(&linear, "Linear", "load", json!({}), 2);
+    refused(&linear, "Linear", "boards", search("linear"), 0);
+}
+
+#[test]
+fn an_unclear_target_moves_nothing() {
+    let (h, _) = setup("new", "");
+    h.on_fetch(|r| {
+        if r.method == "GET" && r.url.contains("/transitions") {
+            ok(json!({ "transitions": [
+                { "id": "31", "to": { "id": "", "name": "In Review" } },
+                { "id": "21", "to": { "id": "", "name": "In Progress", "statusCategory": { "key": "indeterminate" } } },
+            ] }))
+        } else {
+            respond(r, "new")
+        }
+    });
+    let posts = || h.requests().iter().filter(|r| r.method == "POST").count();
+    for statuses in [json!(["3"]), json!(["", "3"])] {
+        let r = call(&h, "move", json!({ "key": "APP-7", "statuses": statuses }));
+        assert_eq!(
+            r["error"],
+            "It isn't clear which move leads to that column, so the card stays where it is. Jira offers: In Review, In Progress."
+        );
+    }
+    assert_eq!(posts(), 0);
+
+    let r = call(
+        &h,
+        "start",
+        json!({ "key": "APP-7", "prompt": "do it", "branch": "APP-7-x" }),
+    );
+    assert_eq!(
+        r["data"]["moved"],
+        json!({ "statusId": "", "status": "In Progress", "category": "indeterminate" })
+    );
+    assert_eq!(posts(), 1);
+}

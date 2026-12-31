@@ -3,7 +3,7 @@
 use openidea_plugin::Error;
 use serde_json::{Value, json};
 
-use super::{Failure, Field, Login, Move, Spec, Tracker, array, request};
+use super::{Failure, Field, Login, Move, Moved, Spec, Tracker, array, outgoing, request};
 
 const URL: &str = "https://api.linear.app/graphql";
 const MAX_PAGES: usize = 20;
@@ -16,6 +16,7 @@ pub const SPEC: Spec = Spec {
     help: "Create a personal API key in Linear under Settings > Security & access. It needs read and write access.",
     login,
     open: |login| Box::new(Linear { login }),
+    browser: None,
 };
 
 // Personal keys go in the header as they are, without “Bearer”.
@@ -56,6 +57,7 @@ struct Linear {
 
 impl Linear {
     fn query(&self, query: &str, variables: Value) -> Result<Value, Failure> {
+        outgoing(SPEC.name, &variables.to_string())?;
         let mut body = request(
             &SPEC,
             &self.login.secret,
@@ -154,9 +156,9 @@ impl Tracker for Linear {
             .collect())
     }
 
-    fn apply(&self, key: &str, to: &Move) -> Result<(), Failure> {
+    fn apply(&self, key: &str, to: &Move) -> Result<Moved, Failure> {
         let data = self.query(MOVE, json!({ "id": key, "state": to.id }))?;
-        if data["issueUpdate"]["success"] == true { Ok(()) } else { Err(Failure::new("Linear didn't move the card.")) }
+        if data["issueUpdate"]["success"] == true { Ok(to.into()) } else { Err(Failure::new("Linear didn't move the card.")) }
     }
 }
 
