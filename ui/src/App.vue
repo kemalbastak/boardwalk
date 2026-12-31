@@ -112,6 +112,7 @@ function adopt(s) {
   board.value = s.board;
   appId.value = s.board?.tracker || s.trackers.find((t) => t.connected)?.id || s.trackers[0].id;
   signIn.value = Boolean(s.rejected);
+  if (app.value.connected && !signIn.value) closeForm();
 }
 const init = () =>
   run(async () => {

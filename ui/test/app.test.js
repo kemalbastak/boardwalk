@@ -1119,6 +1119,21 @@ describe("signing in through the browser", () => {
     });
   });
 
+  it("a sign-in on the other surface closes the token form", async () => {
+    const replies = { init: unknown, boards, disconnect: null };
+    const { wrapper, push } = await openApp(replies);
+    await click(wrapper, tokenLink);
+    await wrapper.find("#token").setValue("typed");
+    replies.init = known;
+    await push({ op: "connect" });
+    expect(wrapper.text()).toContain("Second board");
+
+    await click(wrapper, "Disconnect Jira");
+    expect(named(wrapper, signInButton)).toBeDefined();
+    await click(wrapper, tokenLink);
+    expect(wrapper.find("#token").element.value).toBe("");
+  });
+
   it("sample data ends a waiting sign-in", async () => {
     const { wrapper, sent } = await openWaiting();
     await click(wrapper, "Try with sample data");
