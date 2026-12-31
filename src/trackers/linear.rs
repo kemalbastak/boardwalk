@@ -15,15 +15,26 @@ pub const SPEC: Spec = Spec {
     fields: &[Field { id: "token", label: "API key", kind: "password", placeholder: "lin_api_…" }],
     help: "Create a personal API key in Linear under Settings > Security & access. It needs read and write access.",
     login,
-    open: |_| Box::new(Linear),
+    open: |login| Box::new(Linear { login }),
 };
 
 // Personal keys go in the header as they are, without “Bearer”.
 fn login(form: &dyn Fn(&str) -> String) -> Result<Login, Error> {
-    match form("token") {
-        token if !token.is_empty() => Ok(Login { site: String::new(), secret: token }),
-        _ => Err("An API key is required.".into()),
+    let token = form("token");
+    if token.is_empty() {
+        return Err("An API key is required.".into());
     }
+    // The host fills in `{{secret:…}}` in headers, so a key must not hold braces.
+    if !token
+        .chars()
+        .all(|c| c.is_ascii_graphic() && c != '{' && c != '}')
+    {
+        return Err("That doesn't look like a Linear API key.".into());
+    }
+    Ok(Login {
+        site: String::new(),
+        secret: token,
+    })
 }
 
 pub const ME: &str = "query Me { viewer { id displayName } }";
@@ -39,11 +50,20 @@ pub const CARD: &str = "query Card($id: String!) { issue(id: $id) { identifier t
 pub const STATES: &str = "query States($id: String!) { issue(id: $id) { team { states(first: 100) { nodes { id name type position } } } } }";
 pub const MOVE: &str = "mutation Move($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }";
 
-struct Linear;
+struct Linear {
+    login: Login,
+}
 
 impl Linear {
     fn query(&self, query: &str, variables: Value) -> Result<Value, Failure> {
-        let mut body = request(&SPEC, "POST", URL.into(), Some(json!({ "query": query, "variables": variables })), reason)?;
+        let mut body = request(
+            &SPEC,
+            &self.login.secret,
+            "POST",
+            URL.into(),
+            Some(json!({ "query": query, "variables": variables })),
+            reason,
+        )?;
         // GraphQL reports errors with a 200 as well.
         match reason(&body) {
             Some(why) => Err(Failure::new(format!("Linear: {why}"))),

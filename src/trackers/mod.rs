@@ -1,8 +1,9 @@
 //! Task apps Boardwalk can talk to.
 //!
-//! To add one: write a module with a [`Spec`] and a [`Tracker`], add the spec to [`ALL`],
-//! and declare its host and secret in `plugin.toml`. The board, the connection form, the
-//! branch and the agent flow need no change.
+//! To add one: write a module with a [`Spec`] and the seven functions of [`Tracker`], add its
+//! `mod` line and its line in [`ALL`] here, and declare its host and secret in `plugin.toml`.
+//! [`Spec::open`] gets the [`Login`]; pass its `secret` to [`request`]. The board, the
+//! connection form, the branch and the agent flow need no change.
 //!
 //! Shapes shared by all trackers:
 //! - card: `key, summary, type, priority, statusId, status, category, assignee, assigneeId,
@@ -19,6 +20,9 @@ use openidea_plugin::{Error, HttpRequest, host};
 use serde_json::{Value, json};
 
 pub const ALL: &[Spec] = &[jira::SPEC, linear::SPEC];
+
+/// One slow call must not use up the time the next steps need.
+const TIMEOUT_MS: u32 = 15_000;
 
 pub trait Tracker {
     fn name(&self) -> &'static str;
@@ -40,9 +44,9 @@ pub struct Spec {
     pub secret: &'static str,
     pub fields: &'static [Field],
     pub help: &'static str,
-    /// Turns the form's values into what is stored, or explains what is wrong with them.
+    /// Turns the form's values into a login, or explains what is wrong with them.
     pub login: fn(&dyn Fn(&str) -> String) -> Result<Login, Error>,
-    pub open: fn(site: String) -> Box<dyn Tracker>,
+    pub open: fn(Login) -> Box<dyn Tracker>,
 }
 
 pub struct Field {
@@ -56,6 +60,7 @@ pub struct Field {
 pub struct Login {
     /// Not secret: which server or workspace. May be empty.
     pub site: String,
+    /// The `Authorization` value: the real one while it is tested, the host's placeholder once stored.
     pub secret: String,
 }
 
@@ -72,11 +77,17 @@ pub struct Move {
 pub struct Failure {
     pub status: u16,
     pub message: String,
+    /// The app's parsed error reply, `Null` if there is none. Never show or log it.
+    pub body: Value,
 }
 
 impl Failure {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { status: 0, message: message.into() }
+        Self {
+            status: 0,
+            message: message.into(),
+            body: Value::Null,
+        }
     }
 }
 
@@ -101,20 +112,27 @@ impl Spec {
 
     pub fn client(&self) -> Result<Box<dyn Tracker>, Error> {
         match host::storage::get(&self.site_key())? {
-            Some(site) if host::secret_is_set(self.secret) => Ok((self.open)(site)),
+            Some(site) if host::secret_is_set(self.secret) => Ok((self.open)(Login {
+                site,
+                secret: format!("{{{{secret:{}}}}}", self.secret),
+            })),
             _ => Err(format!("Connect to {} first.", self.name).into()),
         }
     }
 
     pub fn connect(&self, form: &dyn Fn(&str) -> String) -> Result<(), Error> {
         let login = (self.login)(form)?;
+        // Tested before it is stored: a login that doesn't work must not replace one that does.
+        (self.open)(Login {
+            site: login.site.clone(),
+            secret: login.secret.clone(),
+        })
+        .me()?;
         host::secret_set(self.secret, &login.secret)?;
-        if let Err(e) = (self.open)(login.site.clone()).me() {
-            // Don't keep credentials that don't work.
-            self.disconnect()?;
-            return Err(e.into());
-        }
-        host::storage::set(&self.site_key(), &login.site)
+        host::storage::set(&self.site_key(), &login.site).inspect_err(|_| {
+            // The new token must not stay paired with the old site.
+            let _ = self.disconnect();
+        })
     }
 
     pub fn disconnect(&self) -> Result<(), Error> {
@@ -130,19 +148,33 @@ impl Spec {
     }
 }
 
-/// Sends an authorised JSON request. `reason` finds the tracker's own message in an error body.
-pub fn request(spec: &Spec, method: &str, url: String, body: Option<Value>, reason: fn(&Value) -> Option<String>) -> Result<Value, Failure> {
+/// Sends a JSON request with `auth` as its `Authorization` value. `reason` finds the tracker's own message in an error body.
+pub fn request(
+    spec: &Spec,
+    auth: &str,
+    method: &str,
+    url: String,
+    body: Option<Value>,
+    reason: fn(&Value) -> Option<String>,
+) -> Result<Value, Failure> {
     let app = spec.name;
-    let mut req = HttpRequest { method: method.into(), url, ..Default::default() }
-        .header("Authorization", &format!("{{{{secret:{}}}}}", spec.secret))
+    let mut req = HttpRequest { method: method.into(), url, timeout_ms: Some(TIMEOUT_MS), ..Default::default() }
+        .header("Authorization", auth)
         .header("Accept", "application/json");
     if let Some(body) = body {
         req = req.header("Content-Type", "application/json");
         req.body = Some(body.to_string().into_bytes());
     }
-    let res = host::fetch(&req).map_err(|e| Failure::new(format!("Couldn't reach {app}: {e}")))?;
+    let res = host::fetch(&req).map_err(|e| {
+        Failure::new(format!(
+            "Couldn't reach {app}: {}",
+            scrub(auth, &e.to_string())
+        ))
+    })?;
+    let parsed = serde_json::from_slice::<Value>(&res.body).map(|v| scrub_all(auth, v));
     if res.status >= 400 {
-        let detail = serde_json::from_slice::<Value>(&res.body).ok().and_then(|v| reason(&v));
+        let body = parsed.unwrap_or_default();
+        let detail = reason(&body);
         let message = match (res.status, detail) {
             (401, _) => format!("{app} rejected the sign-in. Check your credentials."),
             (429, _) => format!("{app}'s rate limit was reached. Wait a moment and try again."),
@@ -151,12 +183,46 @@ pub fn request(spec: &Spec, method: &str, url: String, body: Option<Value>, reas
             (404, None) => format!("Not found in {app}, or you don't have permission to see it."),
             (code, None) => format!("{app} returned error {code}."),
         };
-        return Err(Failure { status: res.status, message });
+        return Err(Failure {
+            status: res.status,
+            message,
+            body,
+        });
     }
     if res.body.is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_slice(&res.body).map_err(|_| Failure { status: res.status, message: format!("{app} sent an unexpected response.") })
+    parsed.map_err(|_| Failure {
+        status: res.status,
+        ..Failure::new(format!("{app} sent an unexpected response."))
+    })
+}
+
+/// The host hides only the secrets it filled in itself. A login that is still being tested is sent
+/// as it is, so an app that quotes it must not bring it into a message.
+fn scrub(auth: &str, text: &str) -> String {
+    if is_placeholder(auth) {
+        return text.to_owned();
+    }
+    let credentials = auth.rsplit(' ').next().unwrap_or(auth);
+    text.replace(auth, "…").replace(credentials, "…")
+}
+
+fn is_placeholder(auth: &str) -> bool {
+    auth.starts_with("{{secret:")
+}
+
+fn scrub_all(auth: &str, value: Value) -> Value {
+    match value {
+        value if is_placeholder(auth) => value,
+        Value::String(text) => scrub(auth, &text).into(),
+        Value::Array(items) => items.into_iter().map(|v| scrub_all(auth, v)).collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(k, v)| (scrub(auth, &k), scrub_all(auth, v)))
+            .collect(),
+        other => other,
+    }
 }
 
 /// Moves the card, unless the tracker wants fields filled in first.

@@ -259,3 +259,5 @@ fn graphql_errors_with_status_200_are_errors() {
     assert_eq!(r["error"], "Linear: Authentication required");
     assert_eq!(call(&h, "init", json!({}))["data"]["trackers"][1]["connected"], false);
 }
+
+mod login;

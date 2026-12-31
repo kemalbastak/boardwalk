@@ -4,13 +4,15 @@
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use openidea_plugin::Error;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{Failure, Field, Login, Move, Spec, Tracker, adf, array, request};
 
 const FIELDS: &str = "summary,status,assignee,priority,issuetype,updated,labels,parent";
 const PAGE: usize = 100;
 const MAX_PAGES: usize = 10;
+/// Refused fields named in one message.
+const MAX_REFUSED: usize = 20;
 
 pub const SPEC: Spec = Spec {
     id: "jira",
@@ -23,11 +25,11 @@ pub const SPEC: Spec = Spec {
     ],
     help: "Create the token at id.atlassian.com > Security > API tokens with “Create API token”.",
     login,
-    open: |site| Box::new(Jira { site }),
+    open: |login| Box::new(Jira { login }),
 };
 
 struct Jira {
-    site: String,
+    login: Login,
 }
 
 fn login(form: &dyn Fn(&str) -> String) -> Result<Login, Error> {
@@ -59,11 +61,42 @@ fn encode(text: &str) -> String {
 
 impl Jira {
     fn send(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, Failure> {
-        request(&SPEC, method, format!("https://{}{path}", self.site), body, reason)
+        request(
+            &SPEC,
+            &self.login.secret,
+            method,
+            format!("https://{}{path}", self.login.site),
+            body,
+            reason,
+        )
     }
 
     fn get(&self, path: &str) -> Result<Value, Failure> {
         self.send("GET", path, None)
+    }
+
+    /// Jira names refused fields by id, such as `customfield_10010`: looks up what the user calls them.
+    fn name_fields(&self, key: &str, failure: Failure) -> Failure {
+        // These two have a message of their own, and another request wouldn't get through.
+        if matches!(failure.status, 401 | 429) {
+            return failure;
+        }
+        let Some(errors) = failure.body["errors"]
+            .as_object()
+            .filter(|errors| !errors.is_empty())
+        else {
+            return failure;
+        };
+        let found = self.get(&names_path(key, errors)).unwrap_or_default();
+        match explain(&failure.body, &|id| {
+            found["names"][id].as_str().unwrap_or(id).to_owned()
+        }) {
+            Some(why) => Failure {
+                message: format!("{}: {why}", SPEC.name),
+                ..failure
+            },
+            None => failure,
+        }
     }
 
     /// `true`: the limit was hit and the list is incomplete.
@@ -173,7 +206,7 @@ impl Tracker for Jira {
             .take(20)
             .map(|c| json!({ "author": c["author"]["displayName"], "at": c["created"], "text": adf::to_markdown(&c["body"]) }))
             .collect();
-        issue["url"] = format!("https://{}/browse/{key}", self.site).into();
+        issue["url"] = format!("https://{}/browse/{key}", self.login.site).into();
         issue["description"] = adf::to_markdown(&fields["description"]).into();
         issue["acceptance"] = acceptance.into();
         issue["comments"] = comments.into();
@@ -188,6 +221,7 @@ impl Tracker for Jira {
     fn apply(&self, key: &str, to: &Move) -> Result<(), Failure> {
         self.send("POST", &format!("/rest/api/3/issue/{}/transitions", encode(key)), Some(json!({ "transition": { "id": to.id } })))
             .map(drop)
+            .map_err(|failure| self.name_fields(key, failure))
     }
 }
 
@@ -219,7 +253,72 @@ fn card(raw: &Value) -> Value {
 }
 
 fn reason(body: &Value) -> Option<String> {
-    let mut parts: Vec<String> = body["errorMessages"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(str::to_owned)).collect();
-    parts.extend(body["errors"].as_object().into_iter().flatten().filter_map(|(_, m)| m.as_str().map(str::to_owned)));
-    (!parts.is_empty()).then(|| parts.join(" ").chars().take(300).collect())
+    explain(body, &str::to_owned)
+}
+
+/// The limits apply to each part, so a long text never cuts off the fields after it.
+fn explain(body: &Value, name: &dyn Fn(&str) -> String) -> Option<String> {
+    let general = array(&body["errorMessages"])
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut parts: Vec<String> = Vec::new();
+    if !general.is_empty() {
+        parts.push(general.chars().take(300).collect());
+    }
+    for (id, text) in body["errors"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .take(MAX_REFUSED)
+    {
+        if let Some(text) = text.as_str() {
+            parts.push(format!(
+                "{}: {}",
+                name(id),
+                text.chars().take(120).collect::<String>()
+            ));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+fn names_path(key: &str, errors: &Map<String, Value>) -> String {
+    let ids: Vec<String> = errors
+        .keys()
+        .take(MAX_REFUSED)
+        .map(|id| encode(id))
+        .collect();
+    format!(
+        "/rest/api/3/issue/{}?fields={}&expand=names",
+        encode(key),
+        ids.join(",")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_errors_keep_every_field_name() {
+        let mut errors: Map<String, Value> = (10..34)
+            .map(|i| (format!("field_{i}"), "y".repeat(500).into()))
+            .collect();
+        errors.insert("a&b#c".into(), "y".repeat(500).into());
+        let body = json!({ "errorMessages": ["x".repeat(500)], "errors": errors });
+
+        let text = explain(&body, &|id| format!("<{id}>")).unwrap();
+        let mut expected = vec!["x".repeat(300), format!("<a&b#c>: {}", "y".repeat(120))];
+        expected.extend((10..29).map(|i| format!("<field_{i}>: {}", "y".repeat(120))));
+        assert_eq!(text, expected.join(" "));
+
+        let path = names_path("APP-7", &errors);
+        assert!(
+            path.starts_with("/rest/api/3/issue/APP-7?fields=a%26b%23c,field_10,")
+                && path.ends_with(",field_28&expand=names"),
+            "{path}"
+        );
+    }
 }
