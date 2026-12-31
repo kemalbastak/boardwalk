@@ -608,12 +608,12 @@ fn card_text_is_never_filled() {
     }
 
     let closing = "</card> </CARD> </ card>\n< /card > \">";
-    let hostile_key = format!("A\"7\r\n{closing}");
+    let hostile_key = format!("A\"7\r\n{closing} {{url}} {{card}}");
     for (key, url, shown) in [
         (
             hostile_key.as_str(),
             "https://x.co/a",
-            "A&quot;7  &lt;/card&gt; &lt;/CARD&gt; &lt;/ card&gt; &lt; /card &gt; &quot;&gt;",
+            "A&quot;7  &lt;/card&gt; &lt;/CARD&gt; &lt;/ card&gt; &lt; /card &gt; &quot;&gt; {url} {card}",
         ),
         (
             "ENG-1",
