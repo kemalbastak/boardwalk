@@ -9,6 +9,7 @@ use openidea_plugin::views::{View, ViewEvent, Viewport, Views, WebTab};
 use openidea_plugin::{Error, Invocation, Plugin, Project, host, register_plugin};
 use serde_json::{Value, json};
 
+use trackers::signin::SignIn;
 use trackers::{Move, Tracker, move_card};
 
 const TAB: &str = "board";
@@ -16,7 +17,9 @@ const TAB_KEY: &str = "main";
 const PANEL: &str = "panel";
 
 #[derive(Default)]
-pub struct Main;
+pub struct Main {
+    signing: SignIn,
+}
 
 impl Plugin for Main {
     fn run_command(&mut self, id: &str, _ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
@@ -43,9 +46,15 @@ impl Views for Main {
         };
         let Ok(call) = serde_json::from_str::<Value>(&text) else { return Ok(()) };
         let op = call["op"].as_str().unwrap_or("");
-        // Network calls can outlast the default 5-second budget.
-        let task = host::begin_task("Boardwalk", false);
-        let reply = match answer(op, &call["args"], ctx, &task) {
+        let answered = if op == "signInPoll" {
+            // Asked every few seconds: a task each time would only fill the task list.
+            self.signing.poll()
+        } else {
+            // Network calls can outlast the default 5-second budget.
+            let task = host::begin_task("Boardwalk", false);
+            answer(op, &call["args"], ctx, &task, &mut self.signing)
+        };
+        let reply = match answered {
             Ok(mut data) => {
                 if op == "init" {
                     data["panel"] = (view == PANEL).into();
@@ -114,6 +123,8 @@ fn changed(op: &str, args: &Value, data: &Value) -> Option<Value> {
     let key = || Value::from(args["key"].as_str().unwrap_or("").trim());
     match op {
         "connect" | "disconnect" | "selectBoard" => {}
+        // The other surface learns of a sign-in as of any other new connection.
+        "signInFinish" if data["state"] == "connected" => event["op"] = "connect".into(),
         "move" => {
             event["key"] = key();
             event["moved"] = data.clone();
@@ -144,12 +155,28 @@ fn no_way(app: &str, all: &[Move]) -> String {
     format!("The {app} workflow doesn't allow moving this card to that column.")
 }
 
-fn answer(op: &str, args: &Value, ctx: &Invocation, task: &host::Task) -> Result<Value, Error> {
+fn answer(
+    op: &str,
+    args: &Value,
+    ctx: &Invocation,
+    task: &host::Task,
+    signing: &mut SignIn,
+) -> Result<Value, Error> {
     let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_owned();
     let key = || match text("key") {
         k if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => Ok(k),
         _ => Err(Error::from("Invalid card key.")),
     };
+    match op {
+        "signIn" => return signing.start(trackers::find(&text("tracker"))?),
+        "signInFinish" => return signing.finish(&text("cloudId"), task),
+        "signInCancel" => {
+            signing.cancel();
+            return Ok(Value::Null);
+        }
+        // A sign-in that waits holds a listener; no other op may run behind it.
+        _ => signing.pause(),
+    }
     match op {
         "init" => {
             let apps: Vec<Value> = trackers::ALL.iter().map(trackers::Spec::describe).collect();

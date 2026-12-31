@@ -70,7 +70,6 @@ pub struct Browser {
     pub refresh: &'static str,
     pub help: &'static str,
     /// The sites the signed-in user can choose from; gets the `Authorization` value.
-    #[expect(dead_code, reason = "called while signing in")]
     pub sites: fn(auth: &str) -> Result<Vec<Site>, Failure>,
     /// Gets the `Authorization` value and the id of the chosen board, "" if there is none.
     pub open: fn(auth: String, grant: Grant, board: &str) -> Box<dyn Tracker>,
@@ -86,7 +85,6 @@ pub struct Grant {
     pub revoke_url: String,
 }
 
-#[expect(dead_code, reason = "read while signing in")]
 pub struct Site {
     pub cloud_id: String,
     pub name: String,
@@ -322,10 +320,6 @@ impl Spec {
     }
 
     /// Stores a tested browser sign-in. A browser sign-in it replaces isn't revoked.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called at the end of a browser sign-in")
-    )]
     pub fn keep(&self, tokens: &Tokens, grant: &Grant) -> Result<Option<String>, Error> {
         let browser = self
             .browser
@@ -519,7 +513,7 @@ pub fn outgoing<'a>(app: &str, value: &'a str) -> Result<&'a str, Failure> {
     Ok(value)
 }
 
-fn scrub_all(raw: &[&str], value: Value) -> Value {
+pub(super) fn scrub_all(raw: &[&str], value: Value) -> Value {
     match value {
         value if raw.iter().all(|v| is_placeholder(v)) => value,
         Value::String(text) => scrub(raw, &text).into(),

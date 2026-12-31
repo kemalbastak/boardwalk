@@ -103,7 +103,8 @@ fn each_surface_hears_about_the_other() {
     let (tab, panel) = received(&h, || {
         let args = json!({ "key": "APP-7", "prompt": "do it", "branch": "APP-7-x" });
         let text = json!({ "id": 7, "op": "start", "args": args }).to_string();
-        Main.handle("panel", ViewEvent::Message(text), &h.invocation())
+        Main::default()
+            .handle("panel", ViewEvent::Message(text), &h.invocation())
             .unwrap();
     });
     let moved = json!({ "statusId": "2", "status": "In Progress", "category": "indeterminate" });
@@ -345,15 +346,17 @@ fn only_known_calls_are_answered() {
     let h = both_apps();
     assert_eq!(call(&h, "nope", json!({}))["error"], "not found: nope");
     let (tab, panel) = received(&h, || {
-        Main.handle(
-            "panel",
-            ViewEvent::Message("not json".into()),
-            &h.invocation(),
-        )
-        .unwrap();
+        Main::default()
+            .handle(
+                "panel",
+                ViewEvent::Message("not json".into()),
+                &h.invocation(),
+            )
+            .unwrap();
         let data = json!({ "key": "main", "text": "not json" }).to_string();
         let kind = "tab-message".into();
-        Main.handle("board", ViewEvent::Other { kind, data }, &h.invocation())
+        Main::default()
+            .handle("board", ViewEvent::Other { kind, data }, &h.invocation())
             .unwrap();
     });
     assert_eq!((tab.len(), panel.len()), (0, 0));

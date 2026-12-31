@@ -12,9 +12,14 @@ mod bridge;
 mod start;
 
 fn call(h: &MockHost, op: &str, args: Value) -> Value {
+    call_on(&mut Main::default(), h, op, args)
+}
+
+/// Like `call`, on a plugin that keeps what earlier calls left in it.
+fn call_on(main: &mut Main, h: &MockHost, op: &str, args: Value) -> Value {
     let text = json!({ "id": 1, "op": op, "args": args }).to_string();
     let event = ViewEvent::Other { kind: "tab-message".into(), data: json!({ "key": "main", "text": text }).to_string() };
-    Main.handle("board", event, &h.invocation()).unwrap();
+    main.handle("board", event, &h.invocation()).unwrap();
     serde_json::from_str(&h.tab_messages().last().unwrap().2).unwrap()
 }
 
@@ -215,7 +220,7 @@ fn side_panel_answers_and_keeps_the_tab_in_step() {
     let (h, _) = setup("new", "");
     let ask = |op: &str, args: Value| {
         let text = json!({ "id": 7, "op": op, "args": args }).to_string();
-        Main.handle("panel", ViewEvent::Message(text), &h.invocation()).unwrap();
+        Main::default().handle("panel", ViewEvent::Message(text), &h.invocation()).unwrap();
         serde_json::from_str::<Value>(&h.view_messages().last().unwrap().1).unwrap()
     };
     assert_eq!(ask("init", json!({}))["data"]["panel"], true);
