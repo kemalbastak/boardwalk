@@ -17,6 +17,7 @@
 //! - board: `columns: [{ name, statuses: [statusId] }], issues: [card], sprint, usesSprints, truncated`.
 
 mod adf;
+mod html;
 pub mod jira;
 pub mod linear;
 pub mod signin;
