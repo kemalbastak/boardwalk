@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::trackers::{Move, jira, linear};
 use crate::{Main, flow};
+mod start;
 
 fn call(h: &MockHost, op: &str, args: Value) -> Value {
     let text = json!({ "id": 1, "op": op, "args": args }).to_string();
@@ -163,12 +164,33 @@ fn failed_login_is_not_kept() {
     assert_eq!(call(&h, "init", json!({}))["data"]["trackers"][0]["connected"], false);
 }
 
+fn setting_title(key: &str) -> String {
+    let schema: Value = serde_json::from_str(include_str!("../settings.schema.json")).unwrap();
+    schema["properties"][key]["title"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 #[test]
 fn start_status_is_never_guessed() {
     let t = |status: &str| Move { id: "1".into(), status_id: "1".into(), status: status.into(), category: "indeterminate".into(), required: vec![] };
-    assert!(flow::pick_start(&[t("İnceleme"), t("Test")], "").is_err());
-    assert_eq!(flow::pick_start(&[t("Kodlama")], "").unwrap().status, "Kodlama");
+    for name in ["In Progress", "Devam Ediyor", "Yapılıyor", "In Development", "Geliştiriliyor"] {
+        assert_eq!(flow::pick_start(&[t("In Review"), t(name)], "").unwrap().status, name);
+    }
+    let unclear = |names: &str| {
+        format!("It isn't clear which status means “started”. Set “{}” in the settings. This card can move to: {names}.", setting_title("inProgressStatus"))
+    };
+    assert_eq!(flow::pick_start(&[t("In Review")], "").unwrap_err(), unclear("In Review"));
+    assert_eq!(flow::pick_start(&[t("Kodlama")], "").unwrap_err(), unclear("Kodlama"));
+    assert_eq!(flow::pick_start(&[t("İnceleme"), t("Test")], "").unwrap_err(), unclear("İnceleme, Test"));
     assert_eq!(flow::pick_start(&[t("İnceleme"), t("Test")], "test").unwrap().status, "Test");
+    let refused = format!("This card can't move to “Doing”. Check “{}” in the settings.", setting_title("inProgressStatus"));
+    assert_eq!(flow::pick_start(&[t("In Progress")], "Doing").unwrap_err(), refused);
+    for setting in ["", "Doing"] {
+        let none = "The task app offers no status change for this card. You may not have permission, or its workflow has no next step.";
+        assert_eq!(flow::pick_start(&[], setting).unwrap_err(), none);
+    }
     for bad in ["evil.com", "acme.atlassian.net.evil.com", "a@acme.atlassian.net", ".atlassian.net", "http://x"] {
         assert!(jira::site(bad).is_err(), "{bad}");
     }

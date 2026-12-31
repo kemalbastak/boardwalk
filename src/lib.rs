@@ -44,8 +44,8 @@ impl Views for Main {
         let Ok(call) = serde_json::from_str::<Value>(&text) else { return Ok(()) };
         let op = call["op"].as_str().unwrap_or("");
         // Network calls can outlast the default 5-second budget.
-        let _task = host::begin_task("Boardwalk", false);
-        let reply = match answer(op, &call["args"], ctx) {
+        let task = host::begin_task("Boardwalk", false);
+        let reply = match answer(op, &call["args"], ctx, &task) {
             Ok(mut data) => {
                 if op == "init" {
                     data["panel"] = (view == PANEL).into();
@@ -106,7 +106,7 @@ fn client(ctx: &Invocation) -> Result<Box<dyn Tracker>, Error> {
     trackers::find(board["tracker"].as_str().unwrap_or(""))?.client()
 }
 
-fn answer(op: &str, args: &Value, ctx: &Invocation) -> Result<Value, Error> {
+fn answer(op: &str, args: &Value, ctx: &Invocation, task: &host::Task) -> Result<Value, Error> {
     let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_owned();
     let key = || match text("key") {
         k if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => Ok(k),
@@ -170,7 +170,7 @@ fn answer(op: &str, args: &Value, ctx: &Invocation) -> Result<Value, Error> {
             // Remember the choice for the next cards.
             host::storage::set("agentBranch", if agent_branch { "true" } else { "false" })?;
             let req = flow::Request { branch: text("branch"), base: text("base"), carry: args["carry"] == true, prompt: text("prompt"), agent_branch };
-            flow::start(&project, tracker.as_ref(), &issue, &req, &options())
+            flow::start(&project, tracker.as_ref(), &issue, &req, &options(), task)
         }
         "open" => {
             let issue = client(ctx)?.issue(&key()?)?;
