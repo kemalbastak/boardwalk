@@ -466,6 +466,21 @@ fn disconnect_revokes_then_deletes() {
     assert!(!posts(&h).iter().any(|(_, body)| body.contains("jira-auth")));
 }
 
+#[test]
+fn a_broken_login_counts_as_not_connected() {
+    let h = host_with(&SECRETS);
+    keep(1).unwrap();
+    h.set_secret("jira-auth", BASIC);
+    host::storage::set("site:jira", "{").unwrap();
+    let shown = SPEC.describe();
+    assert_eq!(
+        (&shown["connected"], &shown["way"]),
+        (&json!(false), &Value::Null)
+    );
+    let error = SPEC.client("5").err().map(|e| e.to_string());
+    assert_eq!(error.as_deref(), Some("Connect to Jira again."));
+}
+
 /// `Ok`, `Refused` or the message of `Failed`.
 fn renewed(grant: &Grant) -> String {
     match renew(&BROWSER, grant) {
