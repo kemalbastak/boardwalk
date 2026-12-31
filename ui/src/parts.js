@@ -54,11 +54,11 @@ export const Avatar = ({ name }) =>
 
 /** The subset of Markdown the plugin produces from card text. Text only, never HTML. */
 const inline = (text) =>
-  text.split(/(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\[[^\]]+\]\(https?:[^)\s]+\))/).map((t) => {
+  text.split(/(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\[[^\]]+\]\(https:[^)\s]+\))/).map((t) => {
     if (/^`.+`$/.test(t)) return h("code", t.slice(1, -1));
     if (/^\*\*.+\*\*$/.test(t)) return h("strong", t.slice(2, -2));
     if (/^~~.+~~$/.test(t)) return h("s", t.slice(2, -2));
-    const link = t.match(/^\[([^\]]+)\]\((https?:[^)\s]+)\)$/);
+    const link = t.match(/^\[([^\]]+)\]\((https:[^)\s]+)\)$/);
     return link ? h("a", { href: link[2], target: "_blank", rel: "noopener" }, link[1]) : t;
   });
 export const Md = ({ text }) => {

@@ -40,7 +40,7 @@ button { cursor: pointer; display: inline-flex; align-items: center; justify-con
 button:hover:not(:disabled) { background: var(--hover); }
 button:disabled, select:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-aside:focus { outline: none; }
+aside:focus, .app:focus { outline: none; }
 input, textarea { width: 100%; }
 label { display: grid; gap: 4px; color: var(--soft); }
 label > input, label > textarea { color: var(--ink); }

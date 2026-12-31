@@ -3,9 +3,11 @@ import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import { call, inIde, mode, onChanged } from "./api.js";
 import { Avatar, Icon, Md, Priority, TypeIcon, level } from "./parts.js";
 
-const view = ref("loading"); // loading | setup | board
+const view = ref("loading"); // loading | setup | failed | board
+const root = ref(null);
 const demo = ref(mode.demo);
 const error = ref("");
+const reload = ref(false); // the error is a failed load
 const busy = ref(false);
 const me = ref(null);
 const apps = ref([]); // task apps the plugin knows
@@ -14,7 +16,9 @@ const app = computed(() => apps.value.find((t) => t.id === appId.value));
 const tracker = computed(() => apps.value.find((t) => t.id === board.value?.tracker)?.name || "");
 const board = ref(null);
 const data = reactive({ columns: [], issues: [], sprint: "", usesSprints: true, truncated: false, current: "" });
-const boards = ref([]);
+const loaded = ref(false); // `data` holds the cards of `board`
+const signIn = ref(false); // asks a connected app for a new login
+const boards = ref(null); // null until a list arrived
 const boardQuery = ref("");
 const form = reactive({});
 const people = ref([]); // assignee ids; "" is unassigned
@@ -61,21 +65,33 @@ const starting = ref(false);
 const panel = ref(null);
 
 async function run(fn) {
+  const from = document.activeElement;
   error.value = "";
   busy.value = true;
   try {
     await fn();
   } catch (e) {
-    error.value = e.message;
+    fail(e.message, e.reload);
   } finally {
     busy.value = false;
+    refocus(from);
   }
+}
+function fail(message, isLoad = false) {
+  error.value = message;
+  reload.value = isLoad;
+}
+// A button that was removed or disabled while it had the focus leaves the keyboard nowhere.
+async function refocus(from) {
+  await nextTick();
+  if (!from || from === document.body || document.activeElement !== document.body) return;
+  (from.isConnected ? from : root.value)?.focus();
 }
 
 const init = () =>
   run(async () => {
     const s = await call("init").catch((e) => {
-      view.value = "setup";
+      view.value = "failed";
       throw e;
     });
     if (s.panel && !docked.value) dock(true);
@@ -83,57 +99,94 @@ const init = () =>
     me.value = s.me;
     board.value = s.board;
     appId.value = s.board?.tracker || s.trackers.find((t) => t.connected)?.id || s.trackers[0].id;
-    if (s.board && app.value.connected && !s.problem) return load();
+    signIn.value = Boolean(s.rejected);
+    if (s.problem) {
+      view.value = s.rejected ? "setup" : "failed";
+      throw new Error(s.problem);
+    }
+    if (s.board && app.value.connected) return load();
     await showBoards();
-    if (s.problem) throw new Error(s.problem);
   });
 
 async function load() {
-  view.value = "board";
-  Object.assign(data, await call("load"));
+  if (view.value !== "failed") view.value = "board";
+  try {
+    Object.assign(data, await call("load"));
+  } catch (e) {
+    if (!loaded.value && view.value === "board") view.value = "failed";
+    throw Object.assign(e, { reload: true });
+  }
+  loaded.value = true;
+  if (view.value === "failed") view.value = "board";
+}
+function unload() {
+  loaded.value = false;
+  Object.assign(data, { issues: [], columns: [], sprint: "" });
 }
 async function showBoards() {
   view.value = "setup";
-  boards.value = [];
-  if (app.value.connected) boards.value = await call("boards", { tracker: appId.value, query: boardQuery.value });
+  boards.value = null;
+  if (app.value.connected && !signIn.value) boards.value = await call("boards", { tracker: appId.value, query: boardQuery.value });
+}
+function search() {
+  if (!busy.value) run(showBoards);
+}
+function closeForm() {
+  signIn.value = false;
+  for (const k in form) delete form[k];
 }
 function pickApp(id) {
   appId.value = id;
   boardQuery.value = "";
-  for (const k in form) delete form[k];
+  closeForm();
   run(showBoards);
 }
-const connect = () =>
+async function openForm() {
+  signIn.value = true;
+  await nextTick();
+  document.getElementById(app.value.fields[0].id)?.focus();
+}
+function cancelForm() {
+  closeForm();
+  run(showBoards);
+}
+function connect() {
+  if (busy.value) return;
   run(async () => {
     const args = { ...form, tracker: appId.value };
     for (const f of app.value.fields) if (f.type === "password") form[f.id] = "";
     await call("connect", args);
     app.value.connected = true;
+    signIn.value = false;
     await showBoards();
   });
+}
 const choose = (b) =>
   run(async () => {
     await call("selectBoard", { tracker: appId.value, id: b.id, name: b.name });
     close();
-    Object.assign(data, { issues: [], columns: [], sprint: "" });
+    unload();
     people.value = [];
     query.value = "";
     await init();
   });
 function tryDemo() {
   mode.demo = demo.value = true;
+  unload();
   init();
 }
 function leaveDemo() {
   mode.demo = demo.value = false;
   close();
+  unload();
   init();
 }
 const disconnect = () =>
   run(async () => {
     await call("disconnect", { tracker: appId.value });
     app.value.connected = false;
-    boards.value = [];
+    unload();
+    boards.value = null;
   });
 
 const visible = computed(() => {
@@ -181,7 +234,7 @@ async function move(key, column) {
   const card = data.issues.find((i) => i.key === key);
   if (!card || column.statuses.includes(card.statusId) || saving.value) return;
   const before = { statusId: card.statusId, status: card.status, category: card.category };
-  if (!column.statuses.length) return void (error.value = `No status is mapped to the “${column.name}” column.`);
+  if (!column.statuses.length) return fail(`No status is mapped to the “${column.name}” column.`);
   error.value = "";
   saving.value = key;
   card.statusId = column.statuses[0];
@@ -190,7 +243,7 @@ async function move(key, column) {
     if (open.value?.issue.key === key) Object.assign(open.value.issue, { status: card.status, category: card.category, statusId: card.statusId });
   } catch (e) {
     Object.assign(card, before);
-    error.value = `${key}: ${e.message}`;
+    fail(`${key}: ${e.message}`);
   } finally {
     saving.value = "";
   }
@@ -214,7 +267,7 @@ async function show(key) {
     panel.value?.focus();
   } catch (e) {
     if (openKey.value === key) close();
-    error.value = e.message;
+    fail(e.message);
   }
 }
 const original = computed(() => (open.value ? (byAgent.value ? open.value.start.branchNote : "") + open.value.start.prompt : ""));
@@ -261,7 +314,7 @@ async function start(withChanges = false) {
       if (r.moved) Object.assign(open.value.issue, r.moved);
     }
   } catch (e) {
-    error.value = `${key}: ${e.message}`;
+    fail(`${key}: ${e.message}`);
   } finally {
     starting.value = false;
   }
@@ -291,7 +344,7 @@ def stripe_webhook(request):
     payload = request.body
     enqueue_event.delay(payload)
     return HttpResponse(status=200)</pre></div>
-  <div class="app" :class="{ docked }" @keydown.esc="openKey && !starting && close()">
+  <div ref="root" class="app" tabindex="-1" :class="{ docked }" @keydown.esc="openKey && !starting && close()">
     <p v-if="demo" class="demo">
       Prototype with sample data. Not connected to a task app, Git or an agent.
       <button v-if="inIde" class="link" @click="leaveDemo">Connect a task app</button>
@@ -299,37 +352,49 @@ def stripe_webhook(request):
 
     <p v-if="view === 'loading'" class="center">Loading…</p>
 
+    <div v-else-if="view === 'failed'" class="setup">
+      <span class="logo big"><i></i><i></i><i></i></span>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-else class="muted">Loading…</p>
+      <div class="row">
+        <button type="button" class="primary" :disabled="busy" @click="init">Retry</button>
+        <button v-if="apps.length" type="button" :disabled="busy" @click="run(showBoards)">Change board</button>
+      </div>
+    </div>
+
     <div v-else-if="view === 'setup'" class="setup">
       <span class="logo big"><i></i><i></i><i></i></span>
       <h1>Choose a board for this project</h1>
       <div class="apps" role="group" aria-label="Task app">
-        <button v-for="t in apps" :key="t.id" :aria-pressed="t.id === appId" :disabled="t.planned" @click="pickApp(t.id)">
+        <button v-for="t in apps" :key="t.id" type="button" :aria-pressed="t.id === appId" :disabled="t.planned" @click="pickApp(t.id)">
           <span>{{ t.name }}</span><small>{{ t.planned ? "Planned" : t.connected ? "Connected" : "Set up" }}</small>
         </button>
       </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <template v-if="app?.connected">
-        <form class="row" @submit.prevent="run(showBoards)">
-          <input id="board-query" v-model="boardQuery" aria-label="Board name" placeholder="Board name" />
-          <button :disabled="busy">Search</button>
-        </form>
-        <div class="choices">
-          <button v-for="b in boards" :key="b.id" @click="choose(b)"><Icon name="board" /><span>{{ b.name }}</span><small>{{ b.project }}</small></button>
+      <template v-if="app?.connected && !signIn">
+        <div class="row" role="group" aria-label="Find a board">
+          <input id="board-query" v-model="boardQuery" aria-label="Board name" placeholder="Board name" @keydown.enter="$event.isComposing || search()" />
+          <button type="button" :disabled="busy" @click="search">Search</button>
         </div>
-        <p v-if="!busy && !boards.length" class="muted">No boards found.</p>
+        <div class="choices">
+          <button v-for="b in boards" :key="b.id" type="button" @click="choose(b)"><Icon name="board" /><span>{{ b.name }}</span><small>{{ b.project }}</small></button>
+        </div>
+        <p v-if="boards && !boards.length" class="muted">No boards found.</p>
         <div class="row">
-          <button v-if="board" class="link" @click="init">Back to {{ board.name }}</button>
-          <button class="link" @click="disconnect">Disconnect {{ app.name }}</button>
+          <button v-if="board" type="button" class="link" @click="init">Back to {{ board.name }}</button>
+          <button type="button" class="link" @click="openForm">Sign in again</button>
+          <button type="button" class="link" @click="disconnect">Disconnect {{ app.name }}</button>
         </div>
       </template>
-      <form v-else-if="app" class="fields" @submit.prevent="connect">
-        <label v-for="f in app.fields" :key="f.id">{{ f.label }} <input :id="f.id" v-model="form[f.id]" :type="f.type" :placeholder="f.placeholder" autocomplete="off" required /></label>
+      <div v-else-if="app" class="fields" role="group" :aria-label="`Connect ${app.name}`">
+        <label v-for="f in app.fields" :key="f.id">{{ f.label }} <input :id="f.id" v-model="form[f.id]" :type="f.type" :placeholder="f.placeholder" autocomplete="off" @keydown.enter="$event.isComposing || connect()" /></label>
         <p class="muted">{{ app.help }} It is stored in the system keychain.</p>
         <div class="row">
-          <button class="primary" :disabled="busy">{{ busy ? "Connecting…" : `Connect ${app.name}` }}</button>
+          <button type="button" class="primary" :disabled="busy" @click="connect">{{ busy ? "Connecting…" : `Connect ${app.name}` }}</button>
+          <button v-if="app.connected" type="button" @click="cancelForm">Cancel</button>
           <button v-if="!demo" type="button" @click="tryDemo">Try with sample data</button>
         </div>
-      </form>
+      </div>
     </div>
 
     <template v-else>
@@ -361,13 +426,14 @@ def stripe_webhook(request):
           <button class="square" :class="{ spin: busy }" :disabled="busy" aria-label="Refresh" title="Refresh" @click="run(load)"><Icon name="refresh" /></button>
         </div>
       </header>
-      <p v-if="error" class="alert" role="alert"><span>{{ error }}</span><button class="link" @click="error = ''">Dismiss</button></p>
+      <p v-if="error" class="alert" role="alert"><span>{{ error }}</span><span class="row"><button v-if="reload" type="button" class="link" @click="run(load)">Retry</button><button type="button" class="link" @click="error = ''; refocus($event.currentTarget)">Dismiss</button></span></p>
       <p v-if="data.truncated" class="notice">This board is large, so some cards aren't shown.</p>
       <p v-if="hidden" class="notice">Cards hidden because their status isn't mapped to a column: {{ hidden }}</p>
 
       <main :class="{ split: openKey }">
-        <p v-if="!busy && data.usesSprints && !data.sprint" class="center">This board has no active sprint.</p>
-        <p v-else-if="!data.issues.length" class="center">{{ busy ? "Loading…" : "There are no cards on this board." }}</p>
+        <p v-if="!loaded" class="center">Loading…</p>
+        <p v-else-if="data.usesSprints && !data.sprint" class="center">This board has no active sprint.</p>
+        <p v-else-if="!data.issues.length" class="center">There are no cards on this board.</p>
 
         <div v-else-if="layout === 'board'" class="board">
           <section
