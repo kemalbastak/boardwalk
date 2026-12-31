@@ -1050,6 +1050,8 @@ fn timed_out_attempts_are_dropped() {
     let again = main.signing.start_at(&SPEC, after(300));
     assert_eq!(text(again), Ok(says("waiting")));
     assert_eq!((h.opened_urls().len(), revoked(&h).len()), (4, 4));
+    // The revocation used up part of the call's time; the three requests after it need it again.
+    assert_eq!(h.tasks().last().unwrap().reports.len(), 1);
     assert!(nothing_stored(&h));
 }
 
@@ -1121,6 +1123,40 @@ fn foreign_endpoint_is_refused() {
                 && !asked.iter().any(|text| text.contains(LINEAR_KEY)),
             "{what}: {asked:?}"
         );
+        assert_eq!(
+            (listening(), poll(&mut main, &h)),
+            (0, Ok(says("idle"))),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_start_names_the_step() {
+    let unusable = m2("Atlassian's sign-in data couldn't be used");
+    let unregistered = m2("Atlassian refused to register this IDE");
+    let unreached = "Couldn't reach the Jira sign-in: offline.".to_owned();
+    for (what, url, answer, error) in [
+        ("metadata 500", METADATA, replied(500, json!({})), &unusable),
+        ("metadata offline", METADATA, offline(), &unreached),
+        ("server 404", DISCOVERY, replied(404, json!({})), &unusable),
+        (
+            "register 403",
+            REGISTER,
+            replied(403, json!({})),
+            &unregistered,
+        ),
+        (
+            "no client id",
+            REGISTER,
+            replied(201, json!({})),
+            &unregistered,
+        ),
+        ("register offline", REGISTER, offline(), &unreached),
+    ] {
+        let (h, mut main) = signing_host(&[(url, answer)]);
+        assert_eq!(start(&mut main), Err(error.clone()), "{what}");
+        assert!(h.opened_urls().is_empty() && nothing_stored(&h), "{what}");
         assert_eq!(
             (listening(), poll(&mut main, &h)),
             (0, Ok(says("idle"))),
@@ -1203,6 +1239,20 @@ fn failed_sign_in_keeps_the_old_login() {
             TOKEN_URL,
             offline(),
             "Couldn't reach the Jira sign-in: offline.".into(),
+            1,
+        ),
+        (
+            "token without a refresh token",
+            TOKEN_URL,
+            ok(json!({ "access_token": format!("{ACCESS}1") })),
+            m4(""),
+            1,
+        ),
+        (
+            "token without an access token",
+            TOKEN_URL,
+            ok(json!({ "access_token": "", "refresh_token": format!("{REFRESH}1") })),
+            m4(""),
             1,
         ),
         (

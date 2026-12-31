@@ -318,6 +318,8 @@ impl SignIn {
             .ok_or_else(|| format!("{} has no browser sign-in.", spec.name))?;
         if let Some(late) = self.0.take_if(|attempt| over(attempt.deadline, now)) {
             late.end();
+            // Revoking may have used up half of the call's time; a report renews it for `open`.
+            host::begin_task("Boardwalk", false).report(0, None, None);
         }
         if let Some(attempt) = &self.0 {
             return Ok(attempt.shown());
