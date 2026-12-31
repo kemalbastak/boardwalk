@@ -1,7 +1,8 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from "vue";
-import { call, inIde, mode, onChanged } from "./api.js";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { call, inIde, mode, onChanged, wait } from "./api.js";
 import { Avatar, Icon, Md, Priority, TypeIcon, level } from "./parts.js";
+import { createSignIn } from "./signin.js";
 import { overlay, remaining, remember } from "./sync.js";
 
 const view = ref("loading"); // loading | setup | failed | board
@@ -20,6 +21,11 @@ const board = ref(null);
 const data = reactive({ columns: [], issues: [], sprint: "", usesSprints: true, truncated: false, current: "" });
 const loaded = ref(false); // `data` holds the cards of `board`
 const signIn = ref(false); // asks a connected app for a new login
+const signing = createSignIn(call, wait);
+const signingId = ref(""); // the app of the last browser sign-in
+const step = computed(() => (signingId.value === appId.value ? signing.state.value : "idle"));
+const tokenForm = ref(false); // the fields instead of the browser sign-in
+const connectForm = ref(null);
 const boards = ref(null); // null until a list arrived
 const boardQuery = ref("");
 const form = reactive({});
@@ -86,6 +92,10 @@ async function run(fn) {
 function fail(message, isLoad = false) {
   error.value = message;
   reload.value = isLoad;
+}
+// Comes after the boards are shown; if listing them failed too, both messages count.
+function warn(reply) {
+  if (reply?.warning) fail([error.value, reply.warning].filter(Boolean).join(" "));
 }
 // A control that was removed or disabled while it had the focus leaves the keyboard nowhere.
 async function refocus(from) {
@@ -166,6 +176,7 @@ function leaveBoard() {
 async function showBoards() {
   view.value = "setup";
   boards.value = null;
+  if (step.value !== "idle") signIn.value = true;
   if (!app.value.connected || signIn.value) return;
   const id = appId.value;
   const list = await call("boards", { tracker: id, query: boardQuery.value });
@@ -175,7 +186,7 @@ function search() {
   if (!busy.value) run(showBoards);
 }
 function closeForm() {
-  signIn.value = false;
+  signIn.value = tokenForm.value = false;
   for (const k in form) delete form[k];
 }
 function pickApp(id) {
@@ -184,27 +195,67 @@ function pickApp(id) {
   closeForm();
   run(showBoards);
 }
-async function openForm() {
+function openForm() {
   signIn.value = true;
+  showTokenForm(false);
+}
+function showTokenForm(on) {
+  tokenForm.value = on;
+  focusForm();
+}
+const unfocused = () => [null, document.body, root.value].includes(document.activeElement);
+async function focusForm() {
   await nextTick();
-  document.getElementById(app.value.fields[0].id)?.focus();
+  const box = connectForm.value;
+  if (box && (unfocused() || box.contains(document.activeElement))) box.querySelector("input, button:not(:disabled)")?.focus();
 }
 function cancelForm() {
   closeForm();
   run(showBoards);
 }
-function connect() {
+async function connect() {
   if (busy.value) return;
-  run(async () => {
+  let reply;
+  await run(async () => {
     const id = appId.value;
     const args = { ...form, tracker: id };
     for (const f of app.value.fields) if (f.type === "password") form[f.id] = "";
-    await call("connect", args);
+    reply = await call("connect", args);
     appOf(id).connected = true;
     if (appId.value !== id) return;
-    signIn.value = false;
+    signIn.value = tokenForm.value = false;
     await showBoards();
   });
+  warn(reply);
+}
+function startSignIn() {
+  signingId.value = appId.value;
+  signInWith(signing.start(appId.value));
+}
+// Not through `run`: it can take minutes, and the rest of the UI stays usable.
+async function signInWith(attempt) {
+  const id = signingId.value;
+  const picked = () => view.value === "setup" && appId.value === id;
+  error.value = "";
+  try {
+    const reply = await attempt;
+    if (!reply) return;
+    appOf(id).connected = true;
+    if (picked()) {
+      closeForm();
+      await run(showBoards);
+    }
+    warn(reply);
+  } catch (e) {
+    if (picked()) fail(e.message);
+  }
+}
+watch(signing.state, (now) => {
+  if (["waiting", "choosing", "idle"].includes(now) && signingId.value === appId.value) focusForm();
+});
+function endSignIn() {
+  if (signing.state.value !== "idle") signing.cancel();
+  tokenForm.value = false;
 }
 const choose = (b) =>
   run(async () => {
@@ -213,24 +264,29 @@ const choose = (b) =>
     await init();
   });
 function tryDemo() {
+  endSignIn();
   mode.demo = demo.value = true;
   unload();
   init();
 }
 function leaveDemo() {
+  endSignIn();
   mode.demo = demo.value = false;
   close();
   unload();
   init();
 }
-const disconnect = () =>
-  run(async () => {
+async function disconnect() {
+  let reply;
+  await run(async () => {
     const id = appId.value;
-    await call("disconnect", { tracker: id });
+    reply = await call("disconnect", { tracker: id });
     appOf(id).connected = false;
     unload();
     if (appId.value === id) boards.value = null;
   });
+  warn(reply);
+}
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -471,7 +527,28 @@ def stripe_webhook(request):
           <button type="button" class="link" @click="disconnect">Disconnect {{ app.name }}</button>
         </div>
       </template>
-      <div v-else-if="app" class="fields" role="group" :aria-label="`Connect ${app.name}`">
+      <div v-else-if="app?.signIn && !tokenForm" ref="connectForm" class="fields" role="group" :aria-label="`Connect ${app.name}`">
+        <p v-if="step === 'waiting'" role="status">Finish signing in in your browser. If the page there shows an error, reload it. If that doesn't help, cancel and use an API token instead.</p>
+        <template v-else-if="step === 'choosing'">
+          <h2>Choose a {{ app.name }} site</h2>
+          <div class="choices">
+            <button v-for="s in signing.sites.value" :key="s.cloudId" type="button" @click="signInWith(signing.choose(s.cloudId))"><span>{{ s.name }}</span><small>{{ s.address }}</small></button>
+          </div>
+        </template>
+        <div class="row">
+          <button v-if="step === 'waiting' || step === 'choosing'" type="button" @click="signing.cancel">Cancel</button>
+          <template v-else>
+            <button type="button" class="primary" :disabled="step !== 'idle'" @click="startSignIn">{{ step === "idle" ? `Sign in with ${app.name}` : "Connecting…" }}</button>
+            <button v-if="app.connected && step === 'idle'" type="button" @click="cancelForm">Cancel</button>
+          </template>
+          <button v-if="!demo" type="button" @click="tryDemo">Try with sample data</button>
+        </div>
+        <template v-if="step !== 'waiting' && step !== 'choosing'">
+          <p class="muted">{{ app.signInHelp }}</p>
+          <div class="row"><button type="button" class="link" :disabled="step !== 'idle'" @click="showTokenForm(true)">Use an API token instead</button></div>
+        </template>
+      </div>
+      <div v-else-if="app" ref="connectForm" class="fields" role="group" :aria-label="`Connect ${app.name}`">
         <label v-for="f in app.fields" :key="f.id">{{ f.label }} <input :id="f.id" v-model="form[f.id]" :type="f.type" :placeholder="f.placeholder" autocomplete="off" @keydown.enter="$event.isComposing || connect()" /></label>
         <p class="muted">{{ app.help }} It is stored in the system keychain.</p>
         <div class="row">
@@ -479,6 +556,7 @@ def stripe_webhook(request):
           <button v-if="app.connected" type="button" @click="cancelForm">Cancel</button>
           <button v-if="!demo" type="button" @click="tryDemo">Try with sample data</button>
         </div>
+        <div v-if="app.signIn" class="row"><button type="button" class="link" @click="showTokenForm(false)">Sign in with {{ app.name }} instead</button></div>
       </div>
     </div>
 

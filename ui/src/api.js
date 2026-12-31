@@ -23,6 +23,8 @@ ide?.onMessage((text) => {
   reply.error ? call.reject(new Error(reply.error)) : call.resolve(reply.data);
 });
 
+export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export const inIde = Boolean(ide);
 export const mode = { demo: !inIde };
 

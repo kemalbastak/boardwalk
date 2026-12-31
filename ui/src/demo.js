@@ -59,7 +59,9 @@ const find = (key) => issues.find((i) => i.key === key);
 
 const field = (id, label, type, placeholder = "") => ({ id, label, type, placeholder });
 const trackers = [
-  { id: "jira", name: "Jira", connected: true, help: "Create the token at id.atlassian.com > Security > API tokens with “Create API token”.",
+  { id: "jira", name: "Jira", connected: true, signIn: true, way: "token",
+    signInHelp: "Opens Atlassian in your browser. Boardwalk asks to read and change Jira work items, nothing else. It moves a card only when you do.",
+    help: "Create the token at id.atlassian.com > Security > API tokens with “Create API token”.",
     fields: [field("site", "Jira address", "text", "your-company.atlassian.net"), field("email", "Email", "email"), field("token", "API token", "password")] },
   { id: "linear", name: "Linear", connected: true, help: "Create a personal API key in Linear under Settings > Security & access. It needs read and write access.",
     fields: [field("token", "API key", "password", "lin_api_…")] },
@@ -92,6 +94,15 @@ export async function demo(op, args) {
     case "connect":
     case "disconnect":
       trackers.find((t) => t.id === args.tracker).connected = op === "connect";
+      return { warning: null };
+    case "signIn":
+      return { state: "waiting" };
+    case "signInPoll":
+      return { state: "finish" };
+    case "signInFinish":
+      trackers[0].connected = true;
+      return { state: "connected", warning: null };
+    case "signInCancel":
       return null;
     case "boards":
       return boards.filter((b) => b.tracker === args.tracker && b.name.toLowerCase().includes((args.query || "").toLowerCase()));

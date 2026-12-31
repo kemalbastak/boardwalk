@@ -896,3 +896,248 @@ it("the details show the whole card", async () => {
   expect(alert(wrapper).text()).toContain(offline.message);
   expect(wrapper.find("aside").exists()).toBe(false);
 });
+
+describe("signing in through the browser", () => {
+  const browser = { ...jira, signIn: true, signInHelp: "Opens Atlassian in your browser." };
+  const known = { ...noBoard, trackers: [browser, linear] };
+  const unknown = { ...noBoard, trackers: [{ ...browser, connected: false }, linear] };
+  const sites = [{ cloudId: "a", name: "Team A", address: "a.atlassian.net" }, { cloudId: "b", name: "Team B", address: "b.atlassian.net" }];
+  const connected = { state: "connected", warning: null };
+  const hint = "Finish signing in in your browser.";
+  const signInButton = "Sign in with Jira";
+  const tokenLink = "Use an API token instead";
+  const status = (wrapper) => wrapper.find("[role=status]");
+  const tile = (wrapper, name) => wrapper.findAll("[aria-label='Task app'] button").find((b) => b.text().startsWith(name));
+  const inputs = (wrapper) => wrapper.findAll(".fields input").map((i) => i.attributes("id"));
+  const nextPoll = async () => {
+    await vi.advanceTimersByTimeAsync(2_000);
+    await flushPromises();
+  };
+  const openWaiting = async (replies = {}) => {
+    fakeTime();
+    const all = { init: unknown, boards, signIn: { state: "waiting" }, signInPoll: { state: "waiting" }, signInCancel: null, ...replies };
+    const app = await openApp(all);
+    if (all.init === known) await click(app.wrapper, "Sign in again");
+    await click(app.wrapper, signInButton);
+    expect(status(app.wrapper).text()).toContain(hint);
+    return { ...app, replies: all };
+  };
+
+  describe("sign-in comes first, the token form behind a link", () => {
+    it.each([
+      ["not connected", unknown, () => {}],
+      ["sign in again", known, (wrapper) => click(wrapper, "Sign in again")],
+      ["a refused login", { ...known, rejected: true, problem: "Jira refused the login." }, () => {}],
+    ])("%s", async (_, start, arrive) => {
+      const { wrapper, sent } = await openApp({ init: start, boards, connect: null });
+      await arrive(wrapper);
+      expect(named(wrapper, signInButton).classes()).toContain("primary");
+      expect(wrapper.find(".fields").text()).toContain(browser.signInHelp);
+      expect(inputs(wrapper)).toEqual([]);
+
+      await click(wrapper, tokenLink);
+      expect(inputs(wrapper)).toEqual(["site", "email", "token"]);
+      await click(wrapper, "Sign in with Jira instead");
+      expect(inputs(wrapper)).toEqual([]);
+
+      await click(wrapper, tokenLink);
+      await wrapper.find("#token").setValue("typed");
+      await click(wrapper, "Connect Jira");
+      expect(sent("connect")).toEqual([{ tracker: "jira", token: "typed" }]);
+      expect(wrapper.text()).toContain("Second board");
+
+      await click(wrapper, "Sign in again");
+      expect(named(wrapper, signInButton)).toBeDefined();
+    });
+
+    it("another app keeps its form, and the token form isn't remembered", async () => {
+      const { wrapper } = await openApp({ init: unknown });
+      await click(wrapper, tokenLink);
+      await pickApp(wrapper, "Linear");
+      expect(inputs(wrapper)).toEqual(["token"]);
+      expect(named(wrapper, "Sign in with Linear instead")).toBeUndefined();
+
+      await pickApp(wrapper, "Jira");
+      expect(named(wrapper, signInButton)).toBeDefined();
+    });
+  });
+
+  it.each([[null], ["The old sign-in may still be valid."]])("signing in lists the boards, warning: %s", async (warning) => {
+    const finished = Promise.withResolvers();
+    const { wrapper, sent, replies } = await openWaiting({ signInFinish: () => finished.promise });
+    expect(sent("signIn")).toEqual([{ tracker: "jira" }]);
+    expect(named(wrapper, "Cancel")).toBeDefined();
+    expect(named(wrapper, tokenLink)).toBeUndefined();
+
+    replies.signInPoll = { state: "finish" };
+    await nextPoll();
+    expect(named(wrapper, "Connecting…").element.disabled).toBe(true);
+    expect(named(wrapper, tokenLink).element.disabled).toBe(true);
+    expect(named(wrapper, "Cancel")).toBeUndefined();
+
+    finished.resolve({ ...connected, warning });
+    await flushPromises();
+    expect(wrapper.text()).toContain("Second board");
+    expect(sent("boards")).toEqual([{ tracker: "jira", query: "" }]);
+    expect(alert(wrapper).exists() ? alert(wrapper).text() : null).toBe(warning);
+    expect(wrapper.element.contains(document.activeElement)).toBe(true);
+  });
+
+  it("cancel brings the form back at once", async () => {
+    const poll = Promise.withResolvers();
+    const { wrapper, sent } = await openWaiting({ signInPoll: () => poll.promise, signInCancel: () => new Promise(() => {}) });
+    await nextPoll();
+    await click(wrapper, "Cancel");
+    expect(status(wrapper).exists()).toBe(false);
+    expect(named(wrapper, signInButton).element.disabled).toBe(false);
+    expect(sent("signInCancel")).toHaveLength(1);
+
+    poll.resolve({ state: "finish" });
+    await flushPromises();
+    await nextPoll();
+    expect(named(wrapper, signInButton)).toBeDefined();
+    expect(sent("signInPoll")).toHaveLength(1);
+  });
+
+  it("the rest stays usable while waiting", async () => {
+    const { wrapper, sent, replies } = await openWaiting({ connect: null, signInFinish: connected });
+    expect(wrapper.findAll("button:disabled")).toHaveLength(0);
+    await pickApp(wrapper, "Linear");
+    expect(status(wrapper).exists()).toBe(false);
+    await wrapper.find("#token").setValue("typed");
+    await click(wrapper, "Connect Linear");
+    expect(sent("connect")).toEqual([{ tracker: "linear", token: "typed" }]);
+    expect(wrapper.text()).toContain("Second board");
+
+    replies.signInPoll = { state: "finish" };
+    await nextPoll();
+    expect(tile(wrapper, "Jira").text()).toContain("Connected");
+    expect(tile(wrapper, "Linear").attributes("aria-pressed")).toBe("true");
+    expect(sent("boards")).toEqual([{ tracker: "linear", query: "" }]);
+  });
+
+  it("a waiting sign-in is still there after a look at another app", async () => {
+    const { wrapper } = await openWaiting({ init: known });
+    await pickApp(wrapper, "Linear");
+    await pickApp(wrapper, "Jira");
+    expect(status(wrapper).text()).toContain(hint);
+    await click(wrapper, "Cancel");
+    expect(named(wrapper, signInButton)).toBeDefined();
+  });
+
+  it("several sites are offered", async () => {
+    const { wrapper, sent } = await openApp({
+      init: unknown, boards, signIn: { state: "finish" }, signInFinish: ({ cloudId }) => (cloudId ? connected : { state: "choose", sites }),
+    });
+    await click(wrapper, signInButton);
+    expect(wrapper.find(".fields").text()).toContain("Choose a Jira site");
+    const offered = wrapper.findAll(".fields .choices button");
+    expect(offered.map((b) => [b.find("span").text(), b.find("small").text()])).toEqual(sites.map((s) => [s.name, s.address]));
+
+    await offered[1].trigger("click");
+    await flushPromises();
+    expect(sent("signInFinish")).toEqual([{}, { cloudId: "b" }]);
+    expect(wrapper.text()).toContain("Second board");
+  });
+
+  describe("a blocked sign-in points to the token form", () => {
+    const formWorks = async (wrapper, message) => {
+      expect(alert(wrapper).text()).toBe(message);
+      expect(named(wrapper, signInButton).element.disabled).toBe(false);
+      await click(wrapper, tokenLink);
+      expect(inputs(wrapper)).toEqual(["site", "email", "token"]);
+    };
+
+    it("when it can't start", async () => {
+      const refused = "Jira sign-in isn't possible right now: the port for the browser's answer is taken. You can use “Use an API token instead”.";
+      const { wrapper } = await openApp({ init: unknown, signIn: new Error(refused) });
+      await click(wrapper, signInButton);
+      await formWorks(wrapper, refused);
+    });
+
+    it("when it takes too long", async () => {
+      const { wrapper, replies } = await openWaiting();
+      replies.signInPoll = new Error("Sign-in timed out.");
+      await nextPoll();
+      await formWorks(wrapper, "Sign-in timed out.");
+    });
+
+    it("but not under another app", async () => {
+      const { wrapper, replies } = await openWaiting();
+      await pickApp(wrapper, "Linear");
+      replies.signInPoll = new Error("Sign-in timed out.");
+      await nextPoll();
+      expect(alert(wrapper).exists()).toBe(false);
+    });
+  });
+
+  describe("the keyboard focus follows the sign-in", () => {
+    const focused = (wrapper) => wrapper.findAll("button, input").find((e) => e.element === document.activeElement);
+    // Browsers take the focus from a disabled control, happy-dom doesn't.
+    const leaveDisabled = () => document.activeElement.disabled && document.activeElement.blur();
+
+    it("through every state", async () => {
+      const finished = Promise.withResolvers();
+      const { wrapper, replies } = await openWaiting({ init: known, signInFinish: () => finished.promise });
+      expect(focused(wrapper).text()).toBe("Cancel");
+      await click(wrapper, "Cancel");
+      expect(focused(wrapper).text()).toBe(signInButton);
+
+      await click(wrapper, tokenLink);
+      expect(focused(wrapper).attributes("id")).toBe("site");
+      await click(wrapper, "Sign in with Jira instead");
+      expect(focused(wrapper).text()).toBe(signInButton);
+
+      await click(wrapper, signInButton);
+      replies.signInPoll = { state: "finish" };
+      await nextPoll();
+      leaveDisabled();
+      finished.resolve({ state: "choose", sites });
+      await flushPromises();
+      expect(focused(wrapper).text()).toContain("Team A");
+
+      replies.signInFinish = new Error("Jira refused.");
+      await focused(wrapper).trigger("click");
+      await flushPromises();
+      expect(focused(wrapper).text()).toBe(signInButton);
+    });
+
+    it("from Sign in again to the sign-in button", async () => {
+      const { wrapper } = await openApp({ init: known, boards });
+      await click(wrapper, "Sign in again");
+      expect(focused(wrapper).text()).toBe(signInButton);
+    });
+
+    it("but is never taken from another control", async () => {
+      const { wrapper, replies } = await openWaiting();
+      const elsewhere = tile(wrapper, "Jira").element;
+      elsewhere.focus();
+      replies.signInPoll = { state: "choose", sites };
+      await nextPoll();
+      expect(wrapper.text()).toContain("Choose a Jira site");
+      expect(document.activeElement).toBe(elsewhere);
+    });
+  });
+
+  it("sample data ends a waiting sign-in", async () => {
+    const { wrapper, sent } = await openWaiting();
+    await click(wrapper, "Try with sample data");
+    await nextPoll();
+    expect(wrapper.find(".demo").exists()).toBe(true);
+    expect([sent("signInCancel").length, sent("signInPoll").length]).toEqual([1, 0]);
+  });
+});
+
+describe.each([
+  ["connect", "Connect Jira", signedOut, "Connected"],
+  ["disconnect", "Disconnect Jira", noBoard, "Set up"],
+])("a %s warning is shown", (op, name, start, state) => {
+  const warning = "Atlassian didn't confirm it.";
+
+  it.each([[{ warning }, warning], [{ warning: null }, null], [null, null]])("%j", async (reply, shown) => {
+    const { wrapper } = await openApp({ init: start, boards, [op]: reply });
+    await click(wrapper, name);
+    expect(wrapper.find("[aria-label='Task app'] button").text()).toContain(state);
+    expect(alert(wrapper).exists() ? alert(wrapper).text() : null).toBe(shown);
+  });
+});

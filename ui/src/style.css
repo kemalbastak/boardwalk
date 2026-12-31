@@ -76,6 +76,7 @@ label > input, label > textarea { color: var(--ink); }
 .choices { display: grid; gap: 6px; }
 .choices button { justify-content: flex-start; padding: 10px 12px; gap: 10px; }
 .choices small { margin-inline-start: auto; color: var(--soft); }
+.fields .choices button { flex-wrap: wrap; gap: 0 10px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 
 header { padding: 14px 18px 12px; display: grid; gap: 12px; }
 .title, .tools, .sprint, .team, .seg { display: flex; align-items: center; }
