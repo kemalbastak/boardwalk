@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import { call, inIde, mode, onChanged } from "./api.js";
 import { Avatar, Icon, Md, Priority, TypeIcon, level } from "./parts.js";
+import { overlay, remaining, remember } from "./sync.js";
 
 const view = ref("loading"); // loading | setup | failed | board
 const root = ref(null);
@@ -52,17 +53,21 @@ const query = ref("");
 const over = ref(-1);
 const saving = ref("");
 let dragged = "";
+const held = new Map(); // moves that a lagging reload must not undo
+let queue = []; // changes made elsewhere during an own move or start
 
 const open = ref(null); // { issue, start }
 const openKey = ref("");
 const branch = ref("");
 const base = ref("");
+const note = ref(""); // how the agent should create the branch
 const text = ref("");
 const byAgent = ref(false);
 const drafts = new Map(); // edits survive closing and reopening a card
 const carry = ref(null);
 const result = ref(null);
 const starting = ref(false);
+const changing = computed(() => Boolean(saving.value) || starting.value); // one own move or start at a time
 const panel = ref(null);
 
 async function run(fn) {
@@ -112,7 +117,8 @@ const init = () =>
 async function load() {
   if (view.value !== "failed") view.value = "board";
   try {
-    Object.assign(data, await call("load"));
+    const got = await call("load");
+    Object.assign(data, got, { issues: overlay(got.issues, held, Date.now()) });
   } catch (e) {
     if (!loaded.value && view.value === "board") view.value = "failed";
     throw Object.assign(e, { reload: true });
@@ -123,6 +129,18 @@ async function load() {
 function unload() {
   loaded.value = false;
   Object.assign(data, { issues: [], columns: [], sprint: "" });
+  forgetMoves();
+}
+// Status ids and keys of one board mean nothing on another.
+function forgetMoves() {
+  held.clear();
+  queue = [];
+}
+function leaveBoard() {
+  close();
+  unload();
+  people.value = [];
+  query.value = "";
 }
 async function showBoards() {
   view.value = "setup";
@@ -170,10 +188,7 @@ function connect() {
 const choose = (b) =>
   run(async () => {
     await call("selectBoard", { tracker: appId.value, id: b.id, name: b.name });
-    close();
-    unload();
-    people.value = [];
-    query.value = "";
+    leaveBoard();
     await init();
   });
 function tryDemo() {
@@ -236,23 +251,57 @@ const hidden = computed(() => {
   return data.issues.filter((i) => !known.includes(i.statusId)).length;
 });
 
+const find = (key) => data.issues.find((i) => i.key === key);
+const statusOf = ({ statusId, status, category }) => ({ statusId, status, category });
+function patch(key, moved) {
+  if (!moved) return;
+  for (const card of [find(key), open.value?.issue]) if (card?.key === key) Object.assign(card, moved);
+}
+function apply({ key, moved, current }) {
+  remember(held, key, moved, Date.now());
+  patch(key, moved);
+  if (typeof current !== "string") return;
+  data.current = current;
+  if (open.value) open.value.start.current = current;
+}
+function receive(event) {
+  if (changing.value) return void queue.push(event);
+  if (["connect", "disconnect", "selectBoard"].includes(event.op)) {
+    if (event.op === "connect") forgetMoves();
+    else leaveBoard();
+    return void init();
+  }
+  if (view.value === "failed") return void init();
+  apply(event);
+}
+// Handles what arrived during an own move or start; `own` is its result, null when it changed nothing.
+function settle(own) {
+  const events = remaining(queue, own);
+  queue = [];
+  events.forEach(receive);
+}
+
 async function move(key, column) {
   over.value = -1;
-  const card = data.issues.find((i) => i.key === key);
-  if (!card || column.statuses.includes(card.statusId) || saving.value) return;
-  const before = { statusId: card.statusId, status: card.status, category: card.category };
+  const card = find(key);
+  if (!card || column.statuses.includes(card.statusId) || changing.value) return;
   if (!column.statuses.length) return fail(`No status is mapped to the “${column.name}” column.`);
+  const before = statusOf(card);
+  let own = null;
   error.value = "";
   saving.value = key;
-  card.statusId = column.statuses[0];
+  patch(key, { statusId: column.statuses[0] });
   try {
-    Object.assign(card, await call("move", { key, statuses: column.statuses }));
-    if (open.value?.issue.key === key) Object.assign(open.value.issue, { status: card.status, category: card.category, statusId: card.statusId });
+    own = { key, moved: await call("move", { key, statuses: column.statuses }) };
+    apply(own);
   } catch (e) {
-    Object.assign(card, before);
+    // A reload may have replaced the card meanwhile; its status is newer than `before`.
+    const now = find(key);
+    patch(key, now && now !== card ? statusOf(now) : before);
     fail(`${key}: ${e.message}`);
   } finally {
     saving.value = "";
+    settle(own);
   }
 }
 
@@ -269,7 +318,8 @@ async function show(key) {
     branch.value = draft?.branch ?? got.start.branch;
     base.value = draft?.base ?? got.start.base;
     byAgent.value = draft?.byAgent ?? got.start.agentBranch;
-    text.value = draft?.text ?? original.value;
+    note.value = draft?.note ?? template.value.note;
+    text.value = draft?.text ?? template.value.text;
     await nextTick();
     panel.value?.focus();
   } catch (e) {
@@ -277,21 +327,23 @@ async function show(key) {
     fail(e.message);
   }
 }
-const original = computed(() => (open.value ? (byAgent.value ? open.value.start.branchNote : "") + open.value.start.prompt : ""));
+const template = computed(() => ({ note: open.value?.start.branchNote.trim(), text: open.value?.start.prompt }));
+const edited = computed(() => text.value !== template.value.text || (byAgent.value && note.value !== template.value.note));
+const prompt = computed(() => {
+  const rule = byAgent.value ? note.value.trim() : "";
+  return rule ? `${rule}\n\n${text.value}` : text.value;
+});
 function keep() {
-  drafts.set(openKey.value, { branch: branch.value, base: base.value, byAgent: byAgent.value, text: text.value });
+  drafts.set(openKey.value, { branch: branch.value, base: base.value, byAgent: byAgent.value, note: note.value, text: text.value });
 }
-// Adds or removes only the branch note, leaving manual edits alone.
 function setByAgent(on) {
-  const note = open.value.start.branchNote;
   byAgent.value = on;
   carry.value = null;
-  if (on && !text.value.startsWith(note)) text.value = note + text.value;
-  if (!on) text.value = text.value.replace(note, "");
   keep();
 }
 function reset() {
-  text.value = original.value;
+  note.value = template.value.note;
+  text.value = template.value.text;
   keep();
 }
 function close() {
@@ -301,29 +353,26 @@ function close() {
   nextTick(() => document.getElementById(`card-${key}`)?.focus());
 }
 async function start(withChanges = false) {
+  if (changing.value) return;
   const key = openKey.value;
+  let own = null;
   starting.value = true;
   carry.value = null;
   error.value = "";
   try {
-    const r = await call("start", { key, branch: branch.value, base: base.value, agentBranch: byAgent.value, prompt: text.value, carry: withChanges });
+    const r = await call("start", { key, branch: branch.value, base: base.value, agentBranch: byAgent.value, prompt: prompt.value, carry: withChanges });
     if (r.needsCarry) {
       if (openKey.value === key) carry.value = r;
       return;
     }
-    const card = data.issues.find((i) => i.key === key);
-    if (card && r.moved) Object.assign(card, r.moved);
-    data.current = r.current;
-    if (openKey.value === key) {
-      result.value = r;
-      open.value.start.current = r.current;
-      open.value.issue.statusId = card?.statusId ?? open.value.issue.statusId;
-      if (r.moved) Object.assign(open.value.issue, r.moved);
-    }
+    own = { key, moved: r.moved, current: r.current };
+    apply(own);
+    if (openKey.value === key) result.value = r;
   } catch (e) {
     fail(`${key}: ${e.message}`);
   } finally {
     starting.value = false;
+    settle(own);
   }
 }
 const act = (op, args) => run(() => call(op, args));
@@ -336,10 +385,8 @@ const when = (at) => {
   return mins > -1440 ? rtf.format(Math.round(mins / 60), "hour") : rtf.format(Math.round(mins / 1440), "day");
 };
 const agent = (id) => ({ claude: "Claude Code", codex: "Codex" })[id] || id;
-onChanged(({ op }) => {
-  if (demo.value) return;
-  if (["connect", "disconnect", "selectBoard"].includes(op) || view.value !== "board") init();
-  else if (!saving.value && !starting.value) load().catch(() => {});
+onChanged((event) => {
+  if (!demo.value) receive(event);
 });
 onMounted(init);
 </script>
@@ -486,7 +533,7 @@ def stripe_webhook(request):
                     <span v-if="k.parent" class="parent">{{ k.parent }}</span>
                   </td>
                   <td class="status" @click.stop>
-                    <select :id="`status-${k.key}`" class="pill" :class="k.category" :aria-label="`Status of ${k.key}`" :disabled="!!saving" :value="columnOf(k)" @change="move(k.key, data.columns[+$event.target.value])">
+                    <select :id="`status-${k.key}`" class="pill" :class="k.category" :aria-label="`Status of ${k.key}`" :disabled="changing" :value="columnOf(k)" @change="move(k.key, data.columns[+$event.target.value])">
                       <option v-for="(c, i) in data.columns" :key="c.name" :value="i">{{ c.name }}</option>
                     </select>
                   </td>
@@ -512,7 +559,7 @@ def stripe_webhook(request):
             <dl>
               <dt>Status</dt>
               <dd>
-                <select id="move-to" class="pill" :class="open.issue.category" aria-label="Status" :disabled="!!saving" :value="columnOf(open.issue)" @change="move(openKey, data.columns[+$event.target.value])">
+                <select id="move-to" class="pill" :class="open.issue.category" aria-label="Status" :disabled="changing" :value="columnOf(open.issue)" @change="move(openKey, data.columns[+$event.target.value])">
                   <option v-for="(c, i) in data.columns" :key="c.name" :value="i">{{ c.name }}</option>
                 </select>
               </dd>
@@ -534,19 +581,23 @@ def stripe_webhook(request):
                 </div>
                 <template v-if="!byAgent">
                   <label>Branch <input id="branch" v-model="branch" class="mono" spellcheck="false" :disabled="starting" @input="keep" /></label>
-                  <label>Start from <input id="base" v-model="base" class="mono" spellcheck="false" placeholder="Current position" :disabled="starting" @input="keep" /></label>
+                  <label>Start from <input id="base" v-model="base" class="mono" spellcheck="false" :placeholder="open.start.base || 'No main branch found, enter one'" :disabled="starting" @input="keep" /></label>
                 </template>
-                <p v-else class="muted">{{ agent(open.start.provider) }} names and creates the branch from the rule in your CLAUDE.md.</p>
+                <template v-else>
+                  <p class="muted">{{ agent(open.start.provider) }} names and creates the branch from the rule in your CLAUDE.md.</p>
+                  <label>Branch instructions
+                    <textarea id="note" v-model="note" class="mono" rows="4" :disabled="starting" @input="keep"></textarea></label>
+                </template>
                 <p v-if="open.start.gitError" class="error">{{ open.start.gitError }}</p>
                 <p v-else class="now"><Icon name="branch" /><span>Now on <span class="mono">{{ open.start.current || "detached HEAD" }}</span></span></p>
                 <label>Prompt for {{ agent(open.start.provider) }}
                   <textarea id="prompt" v-model="text" class="mono" rows="9" :disabled="starting" @input="keep"></textarea></label>
-                <button v-if="text !== original" class="link reset" @click="reset">Reset to template</button>
+                <button v-if="edited" class="link reset" @click="reset">Reset to template</button>
                 <div v-if="carry" class="ask" role="alert">
                   <p>Uncommitted files on <span class="mono">{{ carry.current || "detached HEAD" }}</span>: {{ carry.needsCarry }}. Move them to the new branch?</p>
-                  <div class="row"><button class="primary" @click="start(true)">Move and start</button><button @click="carry = null">Cancel</button></div>
+                  <div class="row"><button class="primary" :disabled="changing" @click="start(true)">Move and start</button><button @click="carry = null">Cancel</button></div>
                 </div>
-                <button v-else class="primary go" :disabled="starting || !text.trim() || (!byAgent && (!!open.start.gitError || !branch.trim()))" @click="start()">
+                <button v-else class="primary go" :disabled="changing || !text.trim() || (!byAgent && (!!open.start.gitError || !branch.trim()))" @click="start()">
                   <Icon name="agent" />{{ starting ? "Starting…" : `Start with ${agent(open.start.provider)}` }}
                 </button>
               </template>

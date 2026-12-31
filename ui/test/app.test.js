@@ -1,5 +1,5 @@
 import { flushPromises } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { openApp } from "./host.js";
 
 const field = (id, label, type) => ({ id, label, type, placeholder: "" });
@@ -359,4 +359,444 @@ it.each([
 
   const marked = wrapper.findAll(".card").filter((c) => c.text().includes("On this branch"));
   expect(marked.map((c) => c.find("b").text())).toEqual(keys);
+});
+
+const statuses = {
+  1: { statusId: "1", status: "To Do", category: "new" },
+  2: { statusId: "2", status: "In Progress", category: "indeterminate" },
+  3: { statusId: "3", status: "Done", category: "done" },
+};
+const threeColumns = {
+  ...load,
+  columns: Object.values(statuses).map((s) => ({ name: s.status, statuses: [s.statusId] })),
+  issues: [card("APP-1", "First card"), card("APP-2", "Second card")],
+  current: "main",
+};
+const branchNote = "Create the branch by my rule.\n\n";
+const details = (issue = {}, start = {}) => ({
+  issue: { ...card("APP-1", "First card"), description: "", acceptance: "", comments: [], ...issue },
+  start: { branch: "APP-1-first-card", base: "origin/main", branchNote, agentBranch: false, current: "main", gitError: null, prompt: "Work on APP-1.", provider: "claude", ...start },
+});
+const started = {
+  steps: [{ name: "branch", state: "done", text: "Created it." }, { name: "status", state: "done", text: "Moved it." }, { name: "agent", state: "done", text: "Task is ready." }],
+  moved: statuses[2],
+  current: "APP-1-first-card",
+};
+const startButton = "Start with Claude Code";
+const openCard = async (wrapper, key = "APP-1") => {
+  await wrapper.find(`#card-${key}`).trigger("click");
+  await flushPromises();
+};
+const labelled = (wrapper, label) => {
+  const found = wrapper.findAll("label").find((l) => l.text().startsWith(label));
+  return found?.find("input, textarea");
+};
+const columnOf = (wrapper, key) => wrapper.findAll("section").find((s) => s.find(`#card-${key}`).exists())?.attributes("aria-label");
+const shownStatus = (select) => select.element.selectedOptions[0].text;
+const drop = async (wrapper, key, column) => {
+  await wrapper.find(`#card-${key}`).trigger("dragstart", { dataTransfer: { setData() {} } });
+  await wrapper.find(`section[aria-label="${column}"]`).trigger("drop");
+  await flushPromises();
+};
+const fakeTime = () => {
+  // flushPromises needs the real setImmediate.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  onTestFinished(() => vi.useRealTimers());
+};
+const secondBoard = { ...init, board: { tracker: "jira", id: "2", name: "Second board" } };
+const sentPrompts = (sent) => sent("start").map((args) => args.prompt);
+
+it("start sends what is on screen", async () => {
+  const { wrapper, sent } = await openApp({ init, load: threeColumns, issue: details(), start: started });
+  await openCard(wrapper);
+  await labelled(wrapper, "Branch").setValue("my-branch");
+  await labelled(wrapper, "Start from").setValue("develop");
+  await labelled(wrapper, "Prompt").setValue("My own words.");
+  await click(wrapper, startButton);
+
+  expect(sent("start")).toEqual([{ key: "APP-1", branch: "my-branch", base: "develop", agentBranch: false, prompt: "My own words.", carry: false }]);
+  expect(wrapper.findAll(".steps li").map((s) => s.text())).toEqual(["Created it.", "Moved it.", "Task is ready."]);
+});
+
+it.each([
+  ["origin/main", "origin/main"],
+  ["", "No main branch found, enter one"],
+])("an empty starting point names the main branch: %s", async (main, placeholder) => {
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, { base: main }) });
+  await openCard(wrapper);
+  const base = labelled(wrapper, "Start from");
+  expect(base.element.value).toBe(main);
+
+  await base.setValue("");
+  expect(base.attributes("placeholder")).toBe(placeholder);
+});
+
+it("the branch note is sent once, only with the rule", async () => {
+  const { wrapper, sent } = await openApp({ init, load: threeColumns, issue: details({}, { agentBranch: true }), start: new Error("Not now.") });
+  await openCard(wrapper);
+  await click(wrapper, startButton);
+
+  await labelled(wrapper, "Prompt").setValue("My own words.");
+  await labelled(wrapper, "Branch instructions").setValue("  Ask me for a name.\n");
+  await click(wrapper, "Name it here");
+  expect(labelled(wrapper, "Branch instructions")).toBeUndefined();
+  await click(wrapper, startButton);
+
+  await click(wrapper, "Use my branch rule");
+  await click(wrapper, startButton);
+
+  await labelled(wrapper, "Branch instructions").setValue(" \n");
+  await click(wrapper, startButton);
+
+  expect(sentPrompts(sent)).toEqual([
+    "Create the branch by my rule.\n\nWork on APP-1.",
+    "My own words.",
+    "Ask me for a name.\n\nMy own words.",
+    "My own words.",
+  ]);
+});
+
+it("drafts and reset cover both fields", async () => {
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, { agentBranch: true }) });
+  const fields = () => ["Branch instructions", "Prompt"].map((label) => labelled(wrapper, label).element.value);
+  await openCard(wrapper);
+  expect(named(wrapper, "Reset to template")).toBeUndefined();
+  await labelled(wrapper, "Branch instructions").setValue("My note");
+  expect(named(wrapper, "Reset to template")).toBeDefined();
+  await labelled(wrapper, "Prompt").setValue("My words");
+
+  await click(wrapper, "Close");
+  await openCard(wrapper);
+  expect(fields()).toEqual(["My note", "My words"]);
+
+  await click(wrapper, "Reset to template");
+  expect(fields()).toEqual(["Create the branch by my rule.", "Work on APP-1."]);
+  expect(named(wrapper, "Reset to template")).toBeUndefined();
+});
+
+it("uncommitted files are asked about", async () => {
+  const { wrapper, sent } = await openApp({
+    init, load: threeColumns, issue: details(),
+    start: ({ carry }) => (carry ? started : { needsCarry: 2, current: "main" }),
+  });
+  await openCard(wrapper);
+  await click(wrapper, startButton);
+  expect(wrapper.find(".ask").text()).toContain("Uncommitted files on main: 2.");
+
+  await click(wrapper, "Cancel");
+  expect(wrapper.find(".ask").exists()).toBe(false);
+  expect(sent("start")).toHaveLength(1);
+
+  await click(wrapper, startButton);
+  await click(wrapper, "Move and start");
+  expect(sent("start").map((args) => args.carry)).toEqual([false, false, true]);
+  expect(wrapper.findAll(".steps li")).toHaveLength(3);
+});
+
+it("a dropped card moves or goes back", async () => {
+  const held = Promise.withResolvers();
+  const replies = { init, load: threeColumns, move: () => held.promise };
+  const { wrapper, sent } = await openApp(replies);
+  await drop(wrapper, "APP-1", "In Progress");
+  expect(columnOf(wrapper, "APP-1")).toBe("In Progress");
+  held.resolve(statuses[2]);
+  await flushPromises();
+  expect(columnOf(wrapper, "APP-1")).toBe("In Progress");
+  expect(sent("move")).toEqual([{ key: "APP-1", statuses: ["2"] }]);
+
+  replies.move = new Error("The workflow doesn't allow it.");
+  await drop(wrapper, "APP-1", "Done");
+  expect(columnOf(wrapper, "APP-1")).toBe("In Progress");
+  expect(alert(wrapper).text()).toContain("APP-1: The workflow doesn't allow it.");
+});
+
+it("a refused move keeps what a reload brought meanwhile", async () => {
+  const reload = Promise.withResolvers();
+  const move = Promise.withResolvers();
+  const replies = { init, load: threeColumns, move: () => move.promise };
+  const { wrapper } = await openApp(replies);
+  replies.load = () => reload.promise;
+  await click(wrapper, "Refresh");
+  await drop(wrapper, "APP-1", "In Progress");
+
+  reload.resolve({ ...threeColumns, issues: [card("APP-1", "First card", statuses[3])] });
+  await flushPromises();
+  move.resolve(offline);
+  await flushPromises();
+  expect(columnOf(wrapper, "APP-1")).toBe("Done");
+});
+
+it("the list groups, sorts and moves", async () => {
+  const issues = [card("APP-10", "Ten"), card("APP-2", "Two", statuses[2]), card("APP-1", "One")];
+  const { wrapper, sent } = await openApp({ init, load: { ...threeColumns, issues }, move: statuses[3] });
+  await click(wrapper, "List");
+  const rows = () => wrapper.findAll("tbody tr").map((r) => (r.classes("group") ? r.find("button").text() : r.find("td.key").text()));
+  expect(rows()).toEqual(["To Do2", "APP-10", "APP-1", "In Progress1", "APP-2", "Done0"]);
+
+  await click(wrapper, "Key");
+  expect(rows()).toEqual(["APP-1", "APP-2", "APP-10"]);
+  await click(wrapper, "Key");
+  expect(rows()).toEqual(["APP-10", "APP-2", "APP-1"]);
+
+  await wrapper.find("#status-APP-2").setValue("2");
+  await flushPromises();
+  expect(sent("move")).toEqual([{ key: "APP-2", statuses: ["3"] }]);
+  expect(shownStatus(wrapper.find("#status-APP-2"))).toBe("Done");
+});
+
+it("the other surface shows a move and a start at once", async () => {
+  const { wrapper, sent, push } = await openApp({ init, load: threeColumns, issue: details() });
+  await openCard(wrapper);
+
+  await push({ op: "move", key: "APP-1", moved: statuses[3] });
+  expect(columnOf(wrapper, "APP-1")).toBe("Done");
+  expect(shownStatus(wrapper.find("#move-to"))).toBe("Done");
+
+  await push({ op: "start", key: "APP-2", moved: statuses[2], current: "APP-2-second" });
+  expect(columnOf(wrapper, "APP-2")).toBe("In Progress");
+  expect(wrapper.find("#card-APP-2").text()).toContain("On this branch");
+  expect(wrapper.find(".now").text()).toBe("Now on APP-2-second");
+
+  await push({ op: "start", key: "APP-2", moved: null, current: "" });
+  expect(columnOf(wrapper, "APP-2")).toBe("In Progress");
+  expect(wrapper.find(".now").text()).toBe("Now on detached HEAD");
+  expect(sent("load")).toHaveLength(1);
+});
+
+it("a stale reload can't undo a move for 30 seconds", async () => {
+  fakeTime();
+  const { wrapper, push } = await openApp({ init, load: threeColumns, move: statuses[2] });
+  await drop(wrapper, "APP-1", "In Progress");
+  await push({ op: "move", key: "APP-2", moved: statuses[3] });
+  const shown = () => ["APP-1", "APP-2"].map((key) => columnOf(wrapper, key));
+
+  vi.advanceTimersByTime(1_000);
+  await click(wrapper, "Refresh");
+  expect(shown()).toEqual(["In Progress", "Done"]);
+
+  vi.advanceTimersByTime(30_000);
+  await click(wrapper, "Refresh");
+  expect(shown()).toEqual(["To Do", "To Do"]);
+});
+
+describe.each(["move", "start"])("changes during an own %s are applied after it", (op) => {
+  const during = async () => {
+    const held = Promise.withResolvers();
+    const app = await openApp({ init, load: threeColumns, issue: details(), [op]: () => held.promise });
+    await openCard(app.wrapper);
+    if (op === "move") await drop(app.wrapper, "APP-1", "In Progress");
+    else await click(app.wrapper, startButton);
+
+    await app.push({ op: "move", key: "APP-1", moved: statuses[3] });
+    await app.push({ op: "start", key: "APP-2", moved: statuses[3], current: "APP-2-second" });
+    expect(columnOf(app.wrapper, "APP-2")).toBe("To Do");
+    return {
+      ...app,
+      release(reply) {
+        held.resolve(reply);
+        return flushPromises();
+      },
+    };
+  };
+  const shown = (wrapper) => [columnOf(wrapper, "APP-1"), shownStatus(wrapper.find("#move-to")), columnOf(wrapper, "APP-2")];
+  const badges = (wrapper) => wrapper.findAll(".card").filter((c) => c.find(".here").exists()).map((c) => c.find("b").text());
+
+  it("and lose to its result", async () => {
+    const { wrapper, release } = await during();
+    await release(op === "move" ? statuses[2] : started);
+    expect(shown(wrapper)).toEqual(["In Progress", "In Progress", "Done"]);
+    expect(badges(wrapper)).toEqual([op === "move" ? "APP-2" : "APP-1"]);
+  });
+
+  it("and all count when it fails", async () => {
+    const { wrapper, release } = await during();
+    await release(offline);
+    expect(shown(wrapper)).toEqual(["Done", "Done", "Done"]);
+    expect(alert(wrapper).text()).toContain(offline.message);
+    expect(badges(wrapper)).toEqual(["APP-2"]);
+  });
+
+  it("including a change of the board", async () => {
+    const { wrapper, sent, push, release } = await during();
+    await push({ op: "selectBoard" });
+    expect(sent("init")).toHaveLength(1);
+    await release(op === "move" ? statuses[2] : started);
+    expect(sent("init")).toHaveLength(2);
+    expect(columnOf(wrapper, "APP-1")).toBe("To Do");
+  });
+});
+
+it("changes wait for the answer to the uncommitted files, not longer", async () => {
+  const held = Promise.withResolvers();
+  const { wrapper, push } = await openApp({ init, load: threeColumns, issue: details(), start: () => held.promise });
+  await openCard(wrapper);
+  await click(wrapper, startButton);
+  await push({ op: "move", key: "APP-1", moved: statuses[3] });
+  held.resolve({ needsCarry: 2, current: "main" });
+  await flushPromises();
+
+  expect(wrapper.find(".ask").exists()).toBe(true);
+  expect(columnOf(wrapper, "APP-1")).toBe("Done");
+});
+
+it.each(["selectBoard", "disconnect"])("a board change elsewhere starts clean: %s", async (op) => {
+  const replies = { init, load: threeColumns, issue: details(), boards };
+  const { wrapper, sent, push } = await openApp(replies);
+  await push({ op: "move", key: "APP-1", moved: statuses[3] });
+  await openCard(wrapper);
+  await wrapper.find("#search").setValue("First");
+  await click(wrapper, "Show unassigned");
+
+  replies.init = op === "selectBoard" ? secondBoard : signedOut;
+  await push({ op });
+  expect(sent("init")).toHaveLength(2);
+  if (op === "disconnect") {
+    expect(wrapper.find("[aria-label='Connect Jira']").exists()).toBe(true);
+    replies.init = secondBoard;
+    await push({ op: "connect" });
+  }
+
+  expect(wrapper.find("h1").text()).toBe("Second board");
+  expect(wrapper.find("aside").exists()).toBe(false);
+  expect(wrapper.find("#search").element.value).toBe("");
+  expect(named(wrapper, "Clear filters")).toBeUndefined();
+  expect(columnOf(wrapper, "APP-1")).toBe("To Do");
+});
+
+it("an old board's move can't reach the new board", async () => {
+  const held = Promise.withResolvers();
+  const replies = { init, load: threeColumns, boards, selectBoard: () => held.promise };
+  const { wrapper, push } = await openApp(replies);
+  await click(wrapper, "Change board");
+  await wrapper.findAll("button").find((b) => b.text().startsWith("Second board")).trigger("click");
+  await push({ op: "move", key: "APP-1", moved: statuses[3] });
+
+  replies.init = secondBoard;
+  held.resolve(null);
+  await flushPromises();
+  expect(wrapper.find("h1").text()).toBe("Second board");
+  expect(columnOf(wrapper, "APP-1")).toBe("To Do");
+});
+
+it("sample moves can't reach the real board", async () => {
+  const replies = { init: signedOut };
+  const { wrapper } = await openApp(replies);
+  fakeTime();
+  const settle = async () => {
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
+  };
+  await click(wrapper, "Try with sample data");
+  await settle();
+  await settle();
+  await drop(wrapper, "APP-142", "In review");
+  await settle();
+  expect(columnOf(wrapper, "APP-142")).toBe("In review");
+
+  Object.assign(replies, { init, load: { ...threeColumns, issues: [card("APP-142", "Real card")] } });
+  await click(wrapper, "Connect a task app");
+  expect(columnOf(wrapper, "APP-142")).toBe("To Do");
+});
+
+it("a push reloads a failed view", async () => {
+  const replies = { init: offline };
+  const { wrapper, push } = await openApp(replies);
+  Object.assign(replies, { init, load: threeColumns });
+  await push({ op: "move", key: "APP-1", moved: statuses[3] });
+  expect(columnOf(wrapper, "APP-1")).toBe("To Do");
+});
+
+it("a push doesn't close the board picker", async () => {
+  const { wrapper, sent, push } = await openApp({ init, load: threeColumns, boards });
+  await click(wrapper, "Change board");
+  await push({ op: "move", key: "APP-1", moved: statuses[3] });
+  await push({ op: "start", key: "APP-9", moved: null, current: "x" });
+  expect(wrapper.text()).toContain("Choose a board");
+  expect(alert(wrapper).exists()).toBe(false);
+  expect(sent("init")).toHaveLength(1);
+});
+
+it("only one start or move runs", async () => {
+  const start = Promise.withResolvers();
+  const move = Promise.withResolvers();
+  const replies = { init, load: threeColumns, issue: details(), start: () => start.promise, move: () => move.promise };
+  const { wrapper, sent } = await openApp(replies);
+  await openCard(wrapper);
+  const status = () => wrapper.find("#move-to").element;
+
+  named(wrapper, startButton).trigger("click");
+  named(wrapper, startButton).trigger("click");
+  await flushPromises();
+  expect(status().disabled).toBe(true);
+  await drop(wrapper, "APP-2", "Done");
+  expect([sent("start").length, sent("move").length]).toEqual([1, 0]);
+
+  start.resolve({ needsCarry: 2, current: "main" });
+  await flushPromises();
+  expect(status().disabled).toBe(false);
+  await click(wrapper, "Cancel");
+
+  const again = named(wrapper, startButton);
+  wrapper.find('section[aria-label="Done"]').trigger("drop");
+  again.trigger("click");
+  await flushPromises();
+  expect([sent("start").length, sent("move").length]).toEqual([1, 1]);
+  expect(status().disabled).toBe(true);
+  expect(again.element.disabled).toBe(true);
+
+  await click(wrapper, "List");
+  expect(wrapper.find("#status-APP-1").element.disabled).toBe(true);
+  move.resolve(statuses[3]);
+  await flushPromises();
+  expect(wrapper.find("#status-APP-1").element.disabled).toBe(false);
+
+  replies.start = () => new Promise(() => {});
+  await click(wrapper, startButton);
+  expect(wrapper.find("#status-APP-1").element.disabled).toBe(true);
+});
+
+it("an unanswered call ends after 90 seconds", async () => {
+  fakeTime();
+  const silent = () => new Promise(() => {});
+  const replies = { init, load: threeColumns, issue: details(), start: silent };
+  const { wrapper } = await openApp(replies);
+  await openCard(wrapper);
+  const pass = async (ms) => {
+    vi.advanceTimersByTime(ms);
+    await flushPromises();
+  };
+
+  await click(wrapper, startButton);
+  await pass(89_000);
+  expect(alert(wrapper).exists()).toBe(false);
+  await pass(1_000);
+  expect(alert(wrapper).text()).toContain("The plugin didn't respond in time. Check the branch, the card and the Agents list before you start again.");
+  expect(named(wrapper, startButton).element.disabled).toBe(false);
+
+  replies.load = silent;
+  await click(wrapper, "Refresh");
+  await pass(89_000);
+  expect(alert(wrapper).exists()).toBe(false);
+  await pass(1_000);
+  expect(alert(wrapper).text()).toContain("The plugin didn't respond. Refresh and try again.");
+});
+
+it("the details show the whole card", async () => {
+  const issue = {
+    description: "Why it matters", acceptance: "- It works", assignee: "Other User", assigneeId: "u2", parent: "Epic one", labels: ["backend"],
+    comments: [{ author: "Test User", at: "2026-12-31T10:00:00.000+0000", text: "Looks good to me" }],
+  };
+  const replies = { init, load: threeColumns, issue: details(issue) };
+  const { wrapper } = await openApp(replies);
+  await openCard(wrapper);
+  const panel = wrapper.find("aside");
+  for (const text of ["First card", "Other User", "Medium", "Epic one", "backend", "Why it matters", "It works", "Test User", "Looks good to me", "Now on main"]) {
+    expect(panel.text()).toContain(text);
+  }
+  expect(named(wrapper, startButton)).toBeDefined();
+
+  replies.issue = offline;
+  await openCard(wrapper, "APP-2");
+  expect(alert(wrapper).text()).toContain(offline.message);
+  expect(wrapper.find("aside").exists()).toBe(false);
 });

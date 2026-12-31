@@ -26,6 +26,11 @@ ide?.onMessage((text) => {
 export const inIde = Boolean(ide);
 export const mode = { demo: !inIde };
 
+const unanswered = (op) =>
+  op === "start"
+    ? "The plugin didn't respond in time. Check the branch, the card and the Agents list before you start again."
+    : "The plugin didn't respond. Refresh and try again.";
+
 export function call(op, args = {}) {
   if (mode.demo) return demo(op, args);
   return new Promise((resolve, reject) => {
@@ -33,7 +38,7 @@ export function call(op, args = {}) {
     const id = `${performance.timeOrigin}-${++next}`;
     const timer = setTimeout(() => {
       waiting.delete(id);
-      reject(new Error("The plugin didn't respond. Refresh and try again."));
+      reject(new Error(unanswered(op)));
     }, 90_000);
     waiting.set(id, { resolve, reject, timer });
     ide.postMessage(JSON.stringify({ id, op, args }));

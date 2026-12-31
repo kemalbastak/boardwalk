@@ -116,7 +116,7 @@ export async function demo(op, args) {
           ? { name: "branch", state: "skip", text: "The agent will create the branch using its own rules." }
           : current === args.branch
           ? { name: "branch", state: "skip", text: `You're already on ${args.branch}.` }
-          : { name: "branch", state: "done", text: args.base ? `Created ${args.branch} from ${args.base}.` : `Created ${args.branch}.` },
+          : { name: "branch", state: "done", text: `Created ${args.branch} from ${args.base || "origin/main"}.` },
       ];
       if (!agentBranch) current = args.branch;
       let moved = null;
