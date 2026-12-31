@@ -6,7 +6,7 @@ authors = ["Kemal"]
 license = "MIT"
 categories = ["tools", "vcs", "ai"]
 icon = "icons/board.svg"
-engines.openidea = "^1.23"
+engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 activation = ["on-command:*"]
 
