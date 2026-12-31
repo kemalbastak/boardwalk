@@ -1,0 +1,186 @@
+//! Boardwalk: the board in the web tab sends `{id, op, args}` and gets `{id, data}` or `{id, error}`.
+
+mod flow;
+#[cfg(test)]
+mod tests;
+mod trackers;
+
+use openidea_plugin::views::{View, ViewEvent, Viewport, Views, WebTab};
+use openidea_plugin::{Error, Invocation, Plugin, Project, host, register_plugin};
+use serde_json::{Value, json};
+
+use trackers::{Tracker, move_card};
+
+const TAB: &str = "board";
+const TAB_KEY: &str = "main";
+const PANEL: &str = "panel";
+
+#[derive(Default)]
+pub struct Main;
+
+impl Plugin for Main {
+    fn run_command(&mut self, id: &str, _ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
+        match id {
+            "open-board" => open_tab().map(|()| None),
+            _ => Err(Error::NotFound(id.into())),
+        }
+    }
+}
+
+impl Views for Main {
+    fn render(&mut self, _view: &str, _viewport: Option<Viewport>, _ctx: &Invocation) -> Result<View, Error> {
+        Ok(View::message("Open the board with the “Boardwalk: Open Board” command."))
+    }
+
+    fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        let text = match (view, event) {
+            (PANEL, ViewEvent::Message(text)) => text,
+            (TAB, event) => match event.tab_message() {
+                Some(message) => message.text,
+                None => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        let Ok(call) = serde_json::from_str::<Value>(&text) else { return Ok(()) };
+        let op = call["op"].as_str().unwrap_or("");
+        // Network calls can outlast the default 5-second budget.
+        let _task = host::begin_task("Boardwalk", false);
+        let reply = match answer(op, &call["args"], ctx) {
+            Ok(mut data) => {
+                if op == "init" {
+                    data["panel"] = (view == PANEL).into();
+                }
+                if matches!(op, "connect" | "disconnect" | "selectBoard" | "move" | "start") {
+                    // Keep the other surface in step. It may not be open, which is fine.
+                    let _ = post(if view == PANEL { TAB } else { PANEL }, &json!({ "event": "changed", "op": op }));
+                }
+                json!({ "id": call["id"], "data": data })
+            }
+            Err(e) => json!({ "id": call["id"], "error": e.to_string() }),
+        };
+        post(view, &reply)
+    }
+}
+
+fn open_tab() -> Result<(), Error> {
+    host::open_web_tab(&WebTab::new(TAB, TAB_KEY, "Boardwalk"))
+}
+
+fn post(view: &str, message: &Value) -> Result<(), Error> {
+    match view {
+        PANEL => host::post_view_message(PANEL, &message.to_string()),
+        _ => host::post_tab_message(TAB, TAB_KEY, &message.to_string()),
+    }
+}
+
+fn setting(key: &str) -> String {
+    host::setting(key).and_then(|raw| serde_json::from_str::<String>(&raw).ok()).unwrap_or_default()
+}
+
+fn options() -> flow::Options {
+    let provider = setting("agentProvider");
+    flow::Options {
+        branch_format: setting("branchFormat"),
+        base: setting("baseBranch"),
+        status: setting("inProgressStatus"),
+        provider: if provider.trim().is_empty() { "claude".into() } else { provider.trim().into() },
+        extra: setting("extraInstructions"),
+        intro: setting("promptIntro"),
+    }
+}
+
+/// Each project has its own board.
+fn board_key(ctx: &Invocation) -> String {
+    let root = ctx.project().and_then(|p: Project| p.root().ok()).unwrap_or_default();
+    format!("board:{root}")
+}
+
+/// `{ tracker, id, name }`
+fn chosen(ctx: &Invocation) -> Result<Option<Value>, Error> {
+    Ok(host::storage::get(&board_key(ctx))?.and_then(|b| serde_json::from_str(&b).ok()))
+}
+
+/// The task app of this project's board.
+fn client(ctx: &Invocation) -> Result<Box<dyn Tracker>, Error> {
+    let board = chosen(ctx)?.ok_or("Choose a board first.")?;
+    trackers::find(board["tracker"].as_str().unwrap_or(""))?.client()
+}
+
+fn answer(op: &str, args: &Value, ctx: &Invocation) -> Result<Value, Error> {
+    let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_owned();
+    let key = || match text("key") {
+        k if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => Ok(k),
+        _ => Err(Error::from("Invalid card key.")),
+    };
+    match op {
+        "init" => {
+            let apps: Vec<Value> = trackers::ALL.iter().map(trackers::Spec::describe).collect();
+            let board = chosen(ctx)?;
+            let mut state = json!({ "trackers": apps, "board": board, "me": null });
+            if let Some(spec) = board.and_then(|b| trackers::find(b["tracker"].as_str()?).ok()).filter(|spec| spec.connected()) {
+                match spec.client()?.me() {
+                    Ok(me) => state["me"] = me,
+                    // An expired token must not hide the way to reconnect.
+                    Err(e) => state["problem"] = e.message.into(),
+                }
+            }
+            Ok(state)
+        }
+        "connect" => trackers::find(&text("tracker"))?.connect(&text).map(|()| Value::Null),
+        "disconnect" => trackers::find(&text("tracker"))?.disconnect().map(|()| Value::Null),
+        "boards" => Ok(trackers::find(&text("tracker"))?.client()?.boards(&text("query"))?),
+        "selectBoard" => {
+            let (spec, id) = (trackers::find(&text("tracker"))?, text("id"));
+            if id.is_empty() {
+                return Err("Couldn't select the board.".into());
+            }
+            host::storage::set(&board_key(ctx), &json!({ "tracker": spec.id, "id": id, "name": text("name") }).to_string())?;
+            Ok(Value::Null)
+        }
+        "load" => {
+            let board = chosen(ctx)?.ok_or("Choose a board first.")?;
+            let mut cards = client(ctx)?.board(board["id"].as_str().unwrap_or(""))?;
+            // Lets the board mark the card whose branch is checked out.
+            cards["current"] = ctx.project().as_ref().and_then(flow::current_branch).into();
+            Ok(cards)
+        }
+        "issue" => {
+            let tracker = client(ctx)?;
+            let issue = tracker.issue(&key()?)?;
+            let mut start = flow::preview(ctx.project().as_ref(), &issue, tracker.name(), &options());
+            start["agentBranch"] = (host::storage::get("agentBranch")?.as_deref() == Some("true")).into();
+            Ok(json!({ "issue": issue, "start": start }))
+        }
+        "move" => {
+            let (tracker, key) = (client(ctx)?, key()?);
+            let wanted: Vec<&str> = args["statuses"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let all = tracker.moves(&key)?;
+            let to = wanted
+                .iter()
+                .find_map(|id| all.iter().find(|t| t.status_id == *id))
+                .ok_or_else(|| format!("The {} workflow doesn't allow moving this card to that column.", tracker.name()))?;
+            move_card(tracker.as_ref(), &key, to)?;
+            Ok(json!({ "statusId": to.status_id, "status": to.status, "category": to.category }))
+        }
+        "start" => {
+            let project = ctx.project().ok_or("Open a project first.")?;
+            let tracker = client(ctx)?;
+            let issue = tracker.issue(&key()?)?;
+            let agent_branch = args["agentBranch"] == true;
+            // Remember the choice for the next cards.
+            host::storage::set("agentBranch", if agent_branch { "true" } else { "false" })?;
+            let req = flow::Request { branch: text("branch"), base: text("base"), carry: args["carry"] == true, prompt: text("prompt"), agent_branch };
+            flow::start(&project, tracker.as_ref(), &issue, &req, &options())
+        }
+        "open" => {
+            let issue = client(ctx)?.issue(&key()?)?;
+            let url = issue["url"].as_str().filter(|u| u.starts_with("https://")).ok_or("This card has no link.")?;
+            host::open_url(url).map(|()| Value::Null)
+        }
+        "openTab" => open_tab().map(|()| Value::Null),
+        "settings" => host::open_settings(None).map(|()| Value::Null),
+        _ => Err(Error::NotFound(op.into())),
+    }
+}
+
+register_plugin!(Main, views);

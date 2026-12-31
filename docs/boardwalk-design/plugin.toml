@@ -1,0 +1,51 @@
+id = "kemalbastak.boardwalk"
+name = "Boardwalk"
+version = "0.1.0"
+description = "Shows your Jira Cloud or Linear board in OpenIDEA. From a card, one button creates a branch, moves the card to In Progress and prepares a coding agent task with the description and acceptance criteria."
+authors = ["Kemal"]
+license = "MIT"
+categories = ["tools", "vcs", "ai"]
+icon = "icons/board.svg"
+engines.openidea = "^1.23"
+wasm = "dist/plugin.wasm"
+activation = ["on-command:*"]
+
+[capabilities]
+required = ["project.read", "storage", "secrets"]
+# process:git: a branch per card. agents: prepare an unsent agent task.
+# net: one per task app; grant only the ones you use.
+optional = ["net:*.atlassian.net", "net:api.linear.app", "process:git", "agents"]
+
+[[contributes.secrets]]
+name = "jira-auth"
+label = "Jira credentials"
+description = "Filled in by the board's connection form (a ready-made Authorization value). You don't need to enter it by hand."
+
+[[contributes.secrets]]
+name = "linear-auth"
+label = "Linear API key"
+description = "Filled in by the board's connection form. You don't need to enter it by hand."
+
+# The icon in the right tool window bar.
+[[contributes.views]]
+id = "panel"
+title = "Boardwalk"
+icon = "icons/board.svg"
+location = "right"
+web = "web/index.html"
+
+[[contributes.webTabs]]
+id = "board"
+title = "Boardwalk"
+icon = "icons/board.svg"
+web = "web/index.html"
+keepAlive = true
+restorable = true
+
+[[contributes.commands]]
+id = "open-board"
+title = "Boardwalk: Open Board"
+category = "Boardwalk"
+
+[contributes.settings]
+schema = "settings.schema.json"
