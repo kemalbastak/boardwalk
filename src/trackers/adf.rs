@@ -29,7 +29,7 @@ fn block(node: &Value, indent: &str, out: &mut String) {
             let level = node["attrs"]["level"].as_u64().unwrap_or(2).clamp(1, 6) as usize;
             out.push_str(&format!("{indent}{} {}\n\n", "#".repeat(level), inline(node)));
         }
-        "paragraph" => {
+        "paragraph" | "caption" => {
             let text = inline(node);
             if !text.trim().is_empty() {
                 out.push_str(&format!("{indent}{}\n\n", text.replace('\n', &format!("\n{indent}"))));
@@ -82,7 +82,19 @@ fn block(node: &Value, indent: &str, out: &mut String) {
             }
             out.push('\n');
         }
-        "mediaSingle" | "mediaGroup" => out.push_str(&format!("{indent}{ATTACHMENT}\n\n")),
+        "mediaSingle" | "mediaGroup" => {
+            out.push_str(&format!("{indent}{ATTACHMENT}\n\n"));
+            for caption in children(node).iter().filter(|child| child["type"] == "caption") {
+                block(caption, indent, out);
+            }
+        }
+        "expand" | "nestedExpand" if node["content"].is_array() => {
+            let title = node["attrs"]["title"].as_str().unwrap_or("").trim();
+            if !title.is_empty() {
+                out.push_str(&format!("{indent}{title}\n\n"));
+            }
+            blocks(node, indent, out);
+        }
         "decisionList" => {
             blocks(node, indent, out);
             out.push('\n');
@@ -93,7 +105,7 @@ fn block(node: &Value, indent: &str, out: &mut String) {
         }
         "text" | "mention" | "inlineCard" | "emoji" | "hardBreak" | "status" | "date"
         | "mediaInline" | "inlineExtension" => out.push_str(&leaf(node)),
-        // panel, blockquote, expand, layout… and future node types: never lose content.
+        // panel, blockquote, layout… and future node types: never lose content.
         _ if node["content"].is_array() => blocks(node, indent, out),
         _ => out.push_str(&format!("{indent}{}\n\n", leaf(node))),
     }
@@ -295,6 +307,27 @@ mod tests {
                 "inside"
             );
         }
+    }
+
+    #[test]
+    fn titles_and_captions_are_kept() {
+        for kind in ["expand", "nestedExpand"] {
+            let content = json!([paragraph(json!([text("inside")]))]);
+            let titled = json!({"type": kind, "attrs": {"title": "Limits"}, "content": content});
+            assert_eq!(doc(json!([titled])), "Limits\n\ninside");
+            let untitled = json!({"type": kind, "attrs": {"title": ""}, "content": content});
+            assert_eq!(doc(json!([untitled])), "inside");
+        }
+        assert_eq!(
+            doc(json!([
+                {"type": "mediaSingle", "content": [
+                    {"type": "media", "attrs": {"id": "1"}},
+                    {"type": "caption", "content": [text("The old screen")]}
+                ]},
+                paragraph(json!([text("after")]))
+            ])),
+            "[Attachment in Jira]\n\nThe old screen\n\nafter"
+        );
     }
 
     #[test]
