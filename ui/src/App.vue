@@ -1,0 +1,502 @@
+<script setup>
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
+import { call, inIde, mode, onChanged } from "./api.js";
+import { Avatar, Icon, Md, Priority, TypeIcon, level } from "./parts.js";
+
+const view = ref("loading"); // loading | setup | board
+const demo = ref(mode.demo);
+const error = ref("");
+const busy = ref(false);
+const me = ref(null);
+const apps = ref([]); // task apps the plugin knows
+const appId = ref("");
+const app = computed(() => apps.value.find((t) => t.id === appId.value));
+const tracker = computed(() => apps.value.find((t) => t.id === board.value?.tracker)?.name || "");
+const board = ref(null);
+const data = reactive({ columns: [], issues: [], sprint: "", usesSprints: true, truncated: false, current: "" });
+const boards = ref([]);
+const boardQuery = ref("");
+const form = reactive({});
+const people = ref([]); // assignee ids; "" is unassigned
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* the IDE frame has no storage */ } },
+};
+const layout = ref(store.get("boardwalk-view") === "list" ? "list" : "board");
+function setLayout(v) {
+  layout.value = v;
+  if (!docked.value) store.set("boardwalk-view", v);
+}
+// Docked: the side panel behind the tool window icon. In a browser the prototype imitates it.
+const docked = ref(false);
+function dock(on) {
+  docked.value = on;
+  layout.value = on ? "list" : store.get("boardwalk-view") === "list" ? "list" : "board";
+}
+function expand() {
+  if (demo.value && !inIde) dock(false);
+  else act("openTab");
+}
+const sort = reactive({ by: "status", down: false });
+function sortBy(by) {
+  sort.down = sort.by === by ? !sort.down : false;
+  sort.by = by;
+}
+const folded = reactive({});
+const query = ref("");
+const over = ref(-1);
+const saving = ref("");
+let dragged = "";
+
+const open = ref(null); // { issue, start }
+const openKey = ref("");
+const branch = ref("");
+const base = ref("");
+const text = ref("");
+const byAgent = ref(false);
+const drafts = new Map(); // edits survive closing and reopening a card
+const carry = ref(null);
+const result = ref(null);
+const starting = ref(false);
+const panel = ref(null);
+
+async function run(fn) {
+  error.value = "";
+  busy.value = true;
+  try {
+    await fn();
+  } catch (e) {
+    error.value = e.message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+const init = () =>
+  run(async () => {
+    const s = await call("init").catch((e) => {
+      view.value = "setup";
+      throw e;
+    });
+    if (s.panel && !docked.value) dock(true);
+    apps.value = s.trackers;
+    me.value = s.me;
+    board.value = s.board;
+    appId.value = s.board?.tracker || s.trackers.find((t) => t.connected)?.id || s.trackers[0].id;
+    if (s.board && app.value.connected && !s.problem) return load();
+    await showBoards();
+    if (s.problem) throw new Error(s.problem);
+  });
+
+async function load() {
+  view.value = "board";
+  Object.assign(data, await call("load"));
+}
+async function showBoards() {
+  view.value = "setup";
+  boards.value = [];
+  if (app.value.connected) boards.value = await call("boards", { tracker: appId.value, query: boardQuery.value });
+}
+function pickApp(id) {
+  appId.value = id;
+  boardQuery.value = "";
+  for (const k in form) delete form[k];
+  run(showBoards);
+}
+const connect = () =>
+  run(async () => {
+    const args = { ...form, tracker: appId.value };
+    for (const f of app.value.fields) if (f.type === "password") form[f.id] = "";
+    await call("connect", args);
+    app.value.connected = true;
+    await showBoards();
+  });
+const choose = (b) =>
+  run(async () => {
+    await call("selectBoard", { tracker: appId.value, id: b.id, name: b.name });
+    close();
+    Object.assign(data, { issues: [], columns: [], sprint: "" });
+    people.value = [];
+    query.value = "";
+    await init();
+  });
+function tryDemo() {
+  mode.demo = demo.value = true;
+  init();
+}
+function leaveDemo() {
+  mode.demo = demo.value = false;
+  close();
+  init();
+}
+const disconnect = () =>
+  run(async () => {
+    await call("disconnect", { tracker: appId.value });
+    app.value.connected = false;
+    boards.value = [];
+  });
+
+const visible = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  return data.issues.filter(
+    (i) => (!people.value.length || people.value.includes(i.assigneeId || "")) && (!q || `${i.key} ${i.summary} ${i.parent || ""} ${(i.labels || []).join(" ")}`.toLowerCase().includes(q)),
+  );
+});
+const columns = computed(() => data.columns.map((c) => ({ ...c, cards: visible.value.filter((i) => c.statuses.includes(i.statusId)) })));
+const team = computed(() => {
+  const seen = new Map();
+  for (const i of data.issues) seen.set(i.assigneeId || "", i.assignee || null);
+  const rank = (id) => (id === me.value?.id ? 0 : id ? 1 : 2);
+  return [...seen].map(([id, name]) => ({ id, name })).sort((a, b) => rank(a.id) - rank(b.id) || (a.name || "").localeCompare(b.name || ""));
+});
+const toggle = (id) => (people.value = people.value.includes(id) ? people.value.filter((p) => p !== id) : [...people.value, id]);
+const kind = (c) => data.issues.find((i) => c.statuses.includes(i.statusId))?.category || "new";
+const totals = computed(() => {
+  const n = { done: 0, indeterminate: 0, new: 0 };
+  for (const i of data.issues) n[i.category in n ? i.category : "new"]++;
+  return n;
+});
+const compare = {
+  key: (a, b) => a.key.localeCompare(b.key, "en", { numeric: true }),
+  summary: (a, b) => a.summary.localeCompare(b.summary),
+  priority: (a, b) => level(b.priority) - level(a.priority),
+  assignee: (a, b) => (a.assignee || "\uffff").localeCompare(b.assignee || "\uffff"),
+  updated: (a, b) => (b.updated || "").localeCompare(a.updated || ""),
+};
+const groups = computed(() => {
+  if (sort.by === "status") return sort.down ? [...columns.value].reverse() : columns.value;
+  const shown = columns.value.flatMap((c) => c.cards);
+  const rows = shown.sort(compare[sort.by]);
+  return [{ name: "", cards: sort.down ? rows.reverse() : rows }];
+});
+const columnOf = (i) => data.columns.findIndex((c) => c.statuses.includes(i.statusId));
+const checkedOut = (i) => Boolean(data.current) && new RegExp(`(^|[^A-Za-z0-9])${i.key}($|[^0-9])`, "i").test(data.current);
+const hidden = computed(() => {
+  const known = data.columns.flatMap((c) => c.statuses);
+  return data.issues.filter((i) => !known.includes(i.statusId)).length;
+});
+
+async function move(key, column) {
+  over.value = -1;
+  const card = data.issues.find((i) => i.key === key);
+  if (!card || column.statuses.includes(card.statusId) || saving.value) return;
+  const before = { statusId: card.statusId, status: card.status, category: card.category };
+  if (!column.statuses.length) return void (error.value = `No status is mapped to the “${column.name}” column.`);
+  error.value = "";
+  saving.value = key;
+  card.statusId = column.statuses[0];
+  try {
+    Object.assign(card, await call("move", { key, statuses: column.statuses }));
+    if (open.value?.issue.key === key) Object.assign(open.value.issue, { status: card.status, category: card.category, statusId: card.statusId });
+  } catch (e) {
+    Object.assign(card, before);
+    error.value = `${key}: ${e.message}`;
+  } finally {
+    saving.value = "";
+  }
+}
+
+async function show(key) {
+  openKey.value = key;
+  open.value = null;
+  result.value = carry.value = null;
+  error.value = "";
+  try {
+    const got = await call("issue", { key });
+    if (openKey.value !== key) return;
+    open.value = got;
+    const draft = drafts.get(key);
+    branch.value = draft?.branch ?? got.start.branch;
+    base.value = draft?.base ?? got.start.base;
+    byAgent.value = draft?.byAgent ?? got.start.agentBranch;
+    text.value = draft?.text ?? original.value;
+    await nextTick();
+    panel.value?.focus();
+  } catch (e) {
+    if (openKey.value === key) close();
+    error.value = e.message;
+  }
+}
+const original = computed(() => (open.value ? (byAgent.value ? open.value.start.branchNote : "") + open.value.start.prompt : ""));
+function keep() {
+  drafts.set(openKey.value, { branch: branch.value, base: base.value, byAgent: byAgent.value, text: text.value });
+}
+// Adds or removes only the branch note, leaving manual edits alone.
+function setByAgent(on) {
+  const note = open.value.start.branchNote;
+  byAgent.value = on;
+  carry.value = null;
+  if (on && !text.value.startsWith(note)) text.value = note + text.value;
+  if (!on) text.value = text.value.replace(note, "");
+  keep();
+}
+function reset() {
+  text.value = original.value;
+  keep();
+}
+function close() {
+  const key = openKey.value;
+  openKey.value = "";
+  open.value = null;
+  nextTick(() => document.getElementById(`card-${key}`)?.focus());
+}
+async function start(withChanges = false) {
+  const key = openKey.value;
+  starting.value = true;
+  carry.value = null;
+  error.value = "";
+  try {
+    const r = await call("start", { key, branch: branch.value, base: base.value, agentBranch: byAgent.value, prompt: text.value, carry: withChanges });
+    if (r.needsCarry) {
+      if (openKey.value === key) carry.value = r;
+      return;
+    }
+    const card = data.issues.find((i) => i.key === key);
+    if (card && r.moved) Object.assign(card, r.moved);
+    data.current = r.current;
+    if (openKey.value === key) {
+      result.value = r;
+      open.value.start.current = r.current;
+      open.value.issue.statusId = card?.statusId ?? open.value.issue.statusId;
+      if (r.moved) Object.assign(open.value.issue, r.moved);
+    }
+  } catch (e) {
+    error.value = `${key}: ${e.message}`;
+  } finally {
+    starting.value = false;
+  }
+}
+const act = (op, args) => run(() => call(op, args));
+
+const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "short" });
+const when = (at) => {
+  const mins = Math.round((new Date((at || "").replace(/([+-]\d\d)(\d\d)$/, "$1:$2")) - Date.now()) / 60000);
+  if (Number.isNaN(mins)) return "";
+  if (mins > -60) return rtf.format(Math.min(mins, 0), "minute");
+  return mins > -1440 ? rtf.format(Math.round(mins / 60), "hour") : rtf.format(Math.round(mins / 1440), "day");
+};
+const agent = (id) => ({ claude: "Claude Code", codex: "Codex" })[id] || id;
+onChanged(({ op }) => {
+  if (demo.value) return;
+  if (["connect", "disconnect", "selectBoard"].includes(op) || view.value !== "board") init();
+  else if (!saving.value && !starting.value) load().catch(() => {});
+});
+onMounted(init);
+</script>
+
+<template>
+  <div class="shell">
+  <div v-if="!inIde && docked" class="code" aria-hidden="true"><b>billing/webhooks.py</b><pre>@csrf_exempt
+def stripe_webhook(request):
+    payload = request.body
+    enqueue_event.delay(payload)
+    return HttpResponse(status=200)</pre></div>
+  <div class="app" :class="{ docked }" @keydown.esc="openKey && !starting && close()">
+    <p v-if="demo" class="demo">
+      Prototype with sample data. Not connected to a task app, Git or an agent.
+      <button v-if="inIde" class="link" @click="leaveDemo">Connect a task app</button>
+    </p>
+
+    <p v-if="view === 'loading'" class="center">Loading…</p>
+
+    <div v-else-if="view === 'setup'" class="setup">
+      <span class="logo big"><i></i><i></i><i></i></span>
+      <h1>Choose a board for this project</h1>
+      <div class="apps" role="group" aria-label="Task app">
+        <button v-for="t in apps" :key="t.id" :aria-pressed="t.id === appId" :disabled="t.planned" @click="pickApp(t.id)">
+          <span>{{ t.name }}</span><small>{{ t.planned ? "Planned" : t.connected ? "Connected" : "Set up" }}</small>
+        </button>
+      </div>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <template v-if="app?.connected">
+        <form class="row" @submit.prevent="run(showBoards)">
+          <input id="board-query" v-model="boardQuery" aria-label="Board name" placeholder="Board name" />
+          <button :disabled="busy">Search</button>
+        </form>
+        <div class="choices">
+          <button v-for="b in boards" :key="b.id" @click="choose(b)"><Icon name="board" /><span>{{ b.name }}</span><small>{{ b.project }}</small></button>
+        </div>
+        <p v-if="!busy && !boards.length" class="muted">No boards found.</p>
+        <div class="row">
+          <button v-if="board" class="link" @click="init">Back to {{ board.name }}</button>
+          <button class="link" @click="disconnect">Disconnect {{ app.name }}</button>
+        </div>
+      </template>
+      <form v-else-if="app" class="fields" @submit.prevent="connect">
+        <label v-for="f in app.fields" :key="f.id">{{ f.label }} <input :id="f.id" v-model="form[f.id]" :type="f.type" :placeholder="f.placeholder" autocomplete="off" required /></label>
+        <p class="muted">{{ app.help }} It is stored in the system keychain.</p>
+        <div class="row">
+          <button class="primary" :disabled="busy">{{ busy ? "Connecting…" : `Connect ${app.name}` }}</button>
+          <button v-if="!demo" type="button" @click="tryDemo">Try with sample data</button>
+        </div>
+      </form>
+    </div>
+
+    <template v-else>
+      <header>
+        <div class="title">
+          <span class="logo"><i></i><i></i><i></i></span>
+          <h1>{{ board.name }}</h1><span class="tag">{{ tracker }}</span>
+          <button class="link" @click="run(showBoards)">Change board</button>
+          <button v-if="inIde && !demo" class="link" @click="act('settings')">Settings</button>
+          <div v-if="data.issues.length" class="sprint">
+            <span>{{ data.sprint || "Open work" }}</span>
+            <span class="bar" aria-hidden="true">
+              <i class="done" :style="{ flexGrow: totals.done }"></i><i class="indeterminate" :style="{ flexGrow: totals.indeterminate }"></i><i class="new" :style="{ flexGrow: totals.new }"></i>
+            </span>
+            <span class="muted">{{ totals.done }} of {{ data.issues.length }} done</span>
+          </div>
+        </div>
+        <div class="tools">
+          <div class="seg" role="group" aria-label="View">
+            <button :aria-pressed="layout === 'board'" @click="setLayout('board')"><Icon name="board" />Board</button>
+            <button :aria-pressed="layout === 'list'" @click="setLayout('list')"><Icon name="list" />List</button>
+          </div>
+          <label class="search"><Icon name="search" /><input id="search" v-model="query" type="search" aria-label="Search cards" placeholder="Search cards" /></label>
+          <div class="team" role="group" aria-label="Filter by assignee">
+            <button v-for="p in team" :key="p.id" :aria-pressed="people.includes(p.id)" :aria-label="`Show ${p.name || 'unassigned'}`" @click="toggle(p.id)"><Avatar :name="p.name" /></button>
+          </div>
+          <button v-if="people.length || query" class="link" @click="people = []; query = ''">Clear filters</button>
+          <button v-if="docked" class="square" aria-label="Open full board" title="Open full board" @click="expand"><Icon name="expand" /></button>
+          <button class="square" :class="{ spin: busy }" :disabled="busy" aria-label="Refresh" title="Refresh" @click="run(load)"><Icon name="refresh" /></button>
+        </div>
+      </header>
+      <p v-if="error" class="alert" role="alert"><span>{{ error }}</span><button class="link" @click="error = ''">Dismiss</button></p>
+      <p v-if="data.truncated" class="notice">This board is large, so some cards aren't shown.</p>
+      <p v-if="hidden" class="notice">Cards hidden because their status isn't mapped to a column: {{ hidden }}</p>
+
+      <main :class="{ split: openKey }">
+        <p v-if="!busy && data.usesSprints && !data.sprint" class="center">This board has no active sprint.</p>
+        <p v-else-if="!data.issues.length" class="center">{{ busy ? "Loading…" : "There are no cards on this board." }}</p>
+
+        <div v-else-if="layout === 'board'" class="board">
+          <section
+            v-for="(c, i) in columns" :key="c.name" :class="{ over: over === i }" :aria-label="c.name"
+            @dragover.prevent="over = i" @dragleave.self="over = -1" @drop.prevent="move(dragged, c)"
+          >
+            <h2><i class="dot" :class="kind(c)"></i>{{ c.name }}<span>{{ c.cards.length }}</span></h2>
+            <button
+              v-for="k in c.cards" :id="`card-${k.key}`" :key="k.key" class="card" draggable="true"
+              :class="{ on: k.key === openKey, wait: k.key === saving, quiet: k.category === 'done' }"
+              @click="show(k.key)" @dragstart="dragged = k.key; $event.dataTransfer.setData('text/plain', k.key)" @dragend="over = -1"
+            >
+              <span v-if="k.parent" class="parent">{{ k.parent }}</span>
+              <span class="sum">{{ k.summary }}</span>
+              <span v-if="checkedOut(k)" class="here"><Icon name="branch" />On this branch</span>
+              <span class="meta"><TypeIcon :type="k.type" /><b>{{ k.key }}</b><Priority :value="k.priority" /><Avatar :name="k.assignee" /></span>
+            </button>
+            <p v-if="!c.cards.length" class="empty">No cards</p>
+          </section>
+        </div>
+
+        <div v-else class="list">
+          <table>
+            <thead>
+              <tr>
+                <th v-for="[id, name] in [['key', 'Key'], ['summary', 'Summary'], ['status', 'Status'], ['priority', 'Priority'], ['assignee', 'Assignee'], ['updated', 'Updated']]" :key="id" :class="id" :aria-sort="sort.by === id ? (sort.down ? 'descending' : 'ascending') : 'none'">
+                  <button @click="sortBy(id)">{{ name }}<Icon v-if="sort.by === id" name="down" :class="{ up: sort.down }" /></button>
+                </th>
+              </tr>
+            </thead>
+            <tbody v-for="g in groups" :key="g.name || 'all'">
+              <tr v-if="g.name" class="group">
+                <th colspan="6" scope="rowgroup">
+                  <button :aria-expanded="!folded[g.name]" @click="folded[g.name] = !folded[g.name]"><Icon name="down" :class="{ shut: folded[g.name] }" /><i class="dot" :class="kind(g)"></i>{{ g.name }}<span>{{ g.cards.length }}</span></button>
+                </th>
+              </tr>
+              <template v-if="!g.name || !folded[g.name]">
+                <tr v-for="k in g.cards" :key="k.key" class="item" :class="{ on: k.key === openKey, wait: k.key === saving }" @click="show(k.key)">
+                  <td class="key"><TypeIcon :type="k.type" />{{ k.key }}</td>
+                  <td class="summary">
+                    <button :id="`card-${k.key}`" @click.stop="show(k.key)">{{ k.summary }}</button>
+                    <span v-if="checkedOut(k)" class="here"><Icon name="branch" />On this branch</span>
+                    <span v-if="k.parent" class="parent">{{ k.parent }}</span>
+                  </td>
+                  <td class="status" @click.stop>
+                    <select :id="`status-${k.key}`" class="pill" :class="k.category" :aria-label="`Status of ${k.key}`" :disabled="!!saving" :value="columnOf(k)" @change="move(k.key, data.columns[+$event.target.value])">
+                      <option v-for="(c, i) in data.columns" :key="c.name" :value="i">{{ c.name }}</option>
+                    </select>
+                  </td>
+                  <td class="priority"><Priority :value="k.priority" /><span>{{ k.priority }}</span></td>
+                  <td class="assignee"><Avatar :name="k.assignee" /><span>{{ k.assignee || "Unassigned" }}</span></td>
+                  <td class="updated">{{ when(k.updated) }}</td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+          <p v-if="!visible.length" class="center">No cards match your filters.</p>
+        </div>
+
+        <aside v-if="openKey" ref="panel" tabindex="-1" :aria-label="openKey">
+          <p v-if="!open" class="center">Opening card…</p>
+          <template v-else>
+            <div class="top">
+              <TypeIcon :type="open.issue.type" /><b>{{ openKey }}</b>
+              <button v-if="!demo" class="square" :aria-label="`Open in ${tracker}`" :title="`Open in ${tracker}`" @click="act('open', { key: openKey })"><Icon name="open" /></button>
+              <button class="square close" aria-label="Close" @click="close"><Icon name="close" /></button>
+            </div>
+            <h1>{{ open.issue.summary }}</h1>
+            <dl>
+              <dt>Status</dt>
+              <dd>
+                <select id="move-to" class="pill" :class="open.issue.category" aria-label="Status" :disabled="!!saving" :value="columnOf(open.issue)" @change="move(openKey, data.columns[+$event.target.value])">
+                  <option v-for="(c, i) in data.columns" :key="c.name" :value="i">{{ c.name }}</option>
+                </select>
+              </dd>
+              <dt>Assignee</dt><dd><Avatar :name="open.issue.assignee" />{{ open.issue.assignee || "Unassigned" }}</dd>
+              <dt>Priority</dt><dd><Priority :value="open.issue.priority" />{{ open.issue.priority || "None" }}</dd>
+              <template v-if="open.issue.parent"><dt>Parent</dt><dd>{{ open.issue.parent }}</dd></template>
+              <template v-if="open.issue.labels?.length"><dt>Labels</dt><dd><span v-for="l in open.issue.labels" :key="l" class="tag">{{ l }}</span></dd></template>
+            </dl>
+
+            <div class="flow">
+              <h2>Start work</h2>
+              <ol v-if="result" class="steps" role="status">
+                <li v-for="s in result.steps" :key="s.name" :class="s.state"><i><Icon :name="s.state === 'done' ? 'check' : s.state === 'fail' ? 'close' : 'down'" /></i><span>{{ s.text }}</span></li>
+              </ol>
+              <template v-else>
+                <div class="seg wide" role="group" aria-label="Who creates the branch">
+                  <button :aria-pressed="!byAgent" :disabled="starting" @click="byAgent && setByAgent(false)">Name it here</button>
+                  <button id="by-agent" :aria-pressed="byAgent" :disabled="starting" @click="byAgent || setByAgent(true)">Use my branch rule</button>
+                </div>
+                <template v-if="!byAgent">
+                  <label>Branch <input id="branch" v-model="branch" class="mono" spellcheck="false" :disabled="starting" @input="keep" /></label>
+                  <label>Start from <input id="base" v-model="base" class="mono" spellcheck="false" placeholder="Current position" :disabled="starting" @input="keep" /></label>
+                </template>
+                <p v-else class="muted">{{ agent(open.start.provider) }} names and creates the branch from the rule in your CLAUDE.md.</p>
+                <p v-if="open.start.gitError" class="error">{{ open.start.gitError }}</p>
+                <p v-else class="now"><Icon name="branch" /><span>Now on <span class="mono">{{ open.start.current || "detached HEAD" }}</span></span></p>
+                <label>Prompt for {{ agent(open.start.provider) }}
+                  <textarea id="prompt" v-model="text" class="mono" rows="9" :disabled="starting" @input="keep"></textarea></label>
+                <button v-if="text !== original" class="link reset" @click="reset">Reset to template</button>
+                <div v-if="carry" class="ask" role="alert">
+                  <p>Uncommitted files on <span class="mono">{{ carry.current || "detached HEAD" }}</span>: {{ carry.needsCarry }}. Move them to the new branch?</p>
+                  <div class="row"><button class="primary" @click="start(true)">Move and start</button><button @click="carry = null">Cancel</button></div>
+                </div>
+                <button v-else class="primary go" :disabled="starting || !text.trim() || (!byAgent && (!!open.start.gitError || !branch.trim()))" @click="start()">
+                  <Icon name="agent" />{{ starting ? "Starting…" : `Start with ${agent(open.start.provider)}` }}
+                </button>
+              </template>
+            </div>
+
+            <div class="body">
+              <h2>Description</h2>
+              <Md v-if="open.issue.description" :text="open.issue.description" /><p v-else class="muted">No description.</p>
+              <template v-if="open.issue.acceptance"><h2>Acceptance criteria</h2><Md :text="open.issue.acceptance" /></template>
+              <template v-if="open.issue.comments.length">
+                <h2>Latest comments</h2>
+                <div v-for="(m, i) in open.issue.comments" :key="i" class="comment">
+                  <Avatar :name="m.author" /><div><b>{{ m.author }}</b> <span class="muted">{{ when(m.at) }}</span><Md :text="m.text" /></div>
+                </div>
+              </template>
+            </div>
+          </template>
+        </aside>
+      </main>
+    </template>
+  </div>
+  <nav v-if="!inIde" class="stripe" aria-label="OpenIDEA tool windows">
+    <button :aria-pressed="docked" aria-label="Boardwalk side panel" title="Boardwalk side panel" @click="dock(!docked)"><span class="logo"><i></i><i></i><i></i></span></button>
+  </nav>
+  </div>
+</template>

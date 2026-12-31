@@ -1,0 +1,225 @@
+//! Jira Cloud. Card lists are read from `/rest/software/1.0` with `nextPageToken`:
+//! their `/rest/agile/1.0` counterparts stop working on 30 January 2027 (CHANGE-3193).
+//! Board, sprint and column data are still under `/rest/agile/1.0`.
+
+use base64::{Engine, prelude::BASE64_STANDARD};
+use openidea_plugin::Error;
+use serde_json::{Value, json};
+
+use super::{Failure, Field, Login, Move, Spec, Tracker, adf, array, request};
+
+const FIELDS: &str = "summary,status,assignee,priority,issuetype,updated,labels,parent";
+const PAGE: usize = 100;
+const MAX_PAGES: usize = 10;
+
+pub const SPEC: Spec = Spec {
+    id: "jira",
+    name: "Jira",
+    secret: "jira-auth",
+    fields: &[
+        Field { id: "site", label: "Jira address", kind: "text", placeholder: "your-company.atlassian.net" },
+        Field { id: "email", label: "Email", kind: "email", placeholder: "" },
+        Field { id: "token", label: "API token", kind: "password", placeholder: "" },
+    ],
+    help: "Create the token at id.atlassian.com > Security > API tokens with “Create API token”.",
+    login,
+    open: |site| Box::new(Jira { site }),
+};
+
+struct Jira {
+    site: String,
+}
+
+fn login(form: &dyn Fn(&str) -> String) -> Result<Login, Error> {
+    let (site, email, token) = (site(&form("site"))?, form("email"), form("token"));
+    if email.is_empty() || email.contains(':') || token.is_empty() {
+        return Err("An email and an API token are required.".into());
+    }
+    Ok(Login { site, secret: format!("Basic {}", BASE64_STANDARD.encode(format!("{email}:{token}"))) })
+}
+
+/// `https://Acme.atlassian.net/jira/…` → `acme.atlassian.net`; refuses any other address.
+pub fn site(raw: &str) -> Result<String, Error> {
+    let host = raw.trim().trim_start_matches("https://").split('/').next().unwrap_or("").to_ascii_lowercase();
+    let name = host.strip_suffix(".atlassian.net").unwrap_or("");
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("The Jira address must look like your-company.atlassian.net.".into());
+    }
+    Ok(host)
+}
+
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+impl Jira {
+    fn send(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, Failure> {
+        request(&SPEC, method, format!("https://{}{path}", self.site), body, reason)
+    }
+
+    fn get(&self, path: &str) -> Result<Value, Failure> {
+        self.send("GET", path, None)
+    }
+
+    /// `true`: the limit was hit and the list is incomplete.
+    fn issues(&self, path: &str, jql: &str, out: &mut Vec<Value>) -> Result<bool, Failure> {
+        let mut token = String::new();
+        for _ in 0..MAX_PAGES {
+            let mut url = format!("{path}?maxResults={PAGE}&fields={FIELDS}");
+            if !jql.is_empty() {
+                url.push_str(&format!("&jql={}", encode(jql)));
+            }
+            if !token.is_empty() {
+                url.push_str(&format!("&nextPageToken={}", encode(&token)));
+            }
+            let page = self.get(&url)?;
+            for raw in page["issues"].as_array().into_iter().flatten() {
+                if !out.iter().any(|seen| seen["key"] == raw["key"]) {
+                    out.push(card(raw));
+                }
+            }
+            match page["nextPageToken"].as_str() {
+                Some(next) if !next.is_empty() && next != token && page["isLast"] != true => token = next.into(),
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl Tracker for Jira {
+    fn name(&self) -> &'static str {
+        SPEC.name
+    }
+
+    fn me(&self) -> Result<Value, Failure> {
+        let me = self.get("/rest/api/3/myself")?;
+        Ok(json!({ "id": me["accountId"], "name": me["displayName"] }))
+    }
+
+    fn boards(&self, query: &str) -> Result<Value, Failure> {
+        let found = self.get(&format!("/rest/agile/1.0/board?maxResults=50&name={}", encode(query)))?;
+        Ok(found["values"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|b| json!({ "id": b["id"].to_string(), "name": b["name"], "project": b["location"]["projectKey"] }))
+            .collect())
+    }
+
+    fn board(&self, id: &str) -> Result<Value, Failure> {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Failure::new("Choose the board again."));
+        }
+        let config = self.get(&format!("/rest/agile/1.0/board/{id}/configuration"))?;
+        let columns: Vec<Value> = config["columnConfig"]["columns"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| {
+                let statuses: Vec<&Value> = c["statuses"].as_array().into_iter().flatten().map(|s| &s["id"]).collect();
+                json!({ "name": c["name"], "statuses": statuses })
+            })
+            .collect();
+
+        // Kanban boards and boards without sprints answer this call with 400.
+        let sprints = match self.get(&format!("/rest/agile/1.0/board/{id}/sprint?state=active")) {
+            Ok(found) => Some(found["values"].as_array().cloned().unwrap_or_default()),
+            Err(f) if f.status == 400 => None,
+            Err(f) => return Err(f),
+        };
+        let (mut issues, mut truncated) = (Vec::new(), false);
+        let names: Vec<&str> = sprints.iter().flatten().filter_map(|s| s["name"].as_str()).collect();
+        match &sprints {
+            Some(list) => {
+                for sprint in list.iter().filter_map(|s| s["id"].as_u64()) {
+                    truncated |= self.issues(&format!("/rest/software/1.0/board/{id}/sprint/{sprint}/issue"), "", &mut issues)?;
+                }
+            }
+            None => {
+                let jql = "statusCategory != Done OR updated >= -14d";
+                truncated = self.issues(&format!("/rest/software/1.0/board/{id}/issue"), jql, &mut issues)?;
+            }
+        }
+        Ok(json!({ "columns": columns, "sprint": names.join(", "), "usesSprints": sprints.is_some(), "issues": issues, "truncated": truncated }))
+    }
+
+    fn issue(&self, key: &str) -> Result<Value, Failure> {
+        let raw = self.get(&format!("/rest/api/3/issue/{}?expand=names", encode(key)))?;
+        let mut issue = card(&raw);
+        let fields = &raw["fields"];
+        // If acceptance criteria have their own field, recognise it by name; otherwise they are in the description.
+        let acceptance = raw["names"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, name)| {
+                let name = name.as_str().unwrap_or("").to_lowercase();
+                name.contains("acceptance criteria") || name.contains("kabul kriter")
+            })
+            .map(|(id, _)| adf::to_markdown(&fields[id]))
+            .find(|text| !text.is_empty())
+            .unwrap_or_default();
+        let comments: Vec<Value> = fields["comment"]["comments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .rev()
+            .take(20)
+            .map(|c| json!({ "author": c["author"]["displayName"], "at": c["created"], "text": adf::to_markdown(&c["body"]) }))
+            .collect();
+        issue["url"] = format!("https://{}/browse/{key}", self.site).into();
+        issue["description"] = adf::to_markdown(&fields["description"]).into();
+        issue["acceptance"] = acceptance.into();
+        issue["comments"] = comments.into();
+        Ok(issue)
+    }
+
+    fn moves(&self, key: &str) -> Result<Vec<Move>, Failure> {
+        let raw = self.get(&format!("/rest/api/3/issue/{}/transitions?expand=transitions.fields", encode(key)))?;
+        Ok(array(&raw["transitions"]).iter().filter_map(read_move).collect())
+    }
+
+    fn apply(&self, key: &str, to: &Move) -> Result<(), Failure> {
+        self.send("POST", &format!("/rest/api/3/issue/{}/transitions", encode(key)), Some(json!({ "transition": { "id": to.id } })))
+            .map(drop)
+    }
+}
+
+fn read_move(raw: &Value) -> Option<Move> {
+    let required = raw["fields"]
+        .as_object()
+        .into_iter()
+        .flat_map(|fields| fields.values())
+        .filter(|f| f["required"] == true && f["hasDefaultValue"] != true)
+        .filter_map(|f| f["name"].as_str().map(str::to_owned))
+        .collect();
+    Some(Move {
+        id: raw["id"].as_str()?.into(),
+        status_id: raw["to"]["id"].as_str()?.into(),
+        status: raw["to"]["name"].as_str()?.into(),
+        category: raw["to"]["statusCategory"]["key"].as_str().unwrap_or("").into(),
+        required,
+    })
+}
+
+fn card(raw: &Value) -> Value {
+    let f = &raw["fields"];
+    json!({
+        "key": raw["key"], "summary": f["summary"], "type": f["issuetype"]["name"], "priority": f["priority"]["name"],
+        "statusId": f["status"]["id"], "status": f["status"]["name"], "category": f["status"]["statusCategory"]["key"],
+        "updated": f["updated"], "labels": f["labels"], "parent": f["parent"]["fields"]["summary"],
+        "assignee": f["assignee"]["displayName"], "assigneeId": f["assignee"]["accountId"],
+    })
+}
+
+fn reason(body: &Value) -> Option<String> {
+    let mut parts: Vec<String> = body["errorMessages"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(str::to_owned)).collect();
+    parts.extend(body["errors"].as_object().into_iter().flatten().filter_map(|(_, m)| m.as_str().map(str::to_owned)));
+    (!parts.is_empty()).then(|| parts.join(" ").chars().take(300).collect())
+}
