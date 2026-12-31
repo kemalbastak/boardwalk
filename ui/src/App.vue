@@ -87,11 +87,13 @@ function fail(message, isLoad = false) {
   error.value = message;
   reload.value = isLoad;
 }
-// A button that was removed or disabled while it had the focus leaves the keyboard nowhere.
+// A control that was removed or disabled while it had the focus leaves the keyboard nowhere.
 async function refocus(from) {
   await nextTick();
   if (!from || from === document.body || document.activeElement !== document.body) return;
-  (from.isConnected ? from : root.value)?.focus();
+  // A moved card is drawn again in its new column, under the same id.
+  const again = from.isConnected ? from : document.getElementById(from.id);
+  (again || panel.value || root.value)?.focus();
 }
 
 const init = () =>
@@ -287,6 +289,7 @@ async function move(key, column) {
   if (!card || column.statuses.includes(card.statusId) || changing.value) return;
   if (!column.statuses.length) return fail(`No status is mapped to the “${column.name}” column.`);
   const before = statusOf(card);
+  const from = document.activeElement;
   let own = null;
   error.value = "";
   saving.value = key;
@@ -302,6 +305,7 @@ async function move(key, column) {
   } finally {
     saving.value = "";
     settle(own);
+    refocus(from);
   }
 }
 
@@ -355,6 +359,7 @@ function close() {
 async function start(withChanges = false) {
   if (changing.value) return;
   const key = openKey.value;
+  const from = document.activeElement;
   let own = null;
   starting.value = true;
   carry.value = null;
@@ -373,6 +378,7 @@ async function start(withChanges = false) {
   } finally {
     starting.value = false;
     settle(own);
+    refocus(from);
   }
 }
 const act = (op, args) => run(() => call(op, args));

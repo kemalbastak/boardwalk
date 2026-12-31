@@ -755,6 +755,24 @@ it("only one start or move runs", async () => {
   expect(wrapper.find("#status-APP-1").element.disabled).toBe(true);
 });
 
+it("the keyboard keeps its place after a start and a move", async () => {
+  const move = Promise.withResolvers();
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details(), start: started, move: () => move.promise });
+  await openCard(wrapper);
+  await click(wrapper, startButton);
+  expect(document.activeElement).toBe(wrapper.find("aside").element);
+
+  await click(wrapper, "List");
+  const status = () => wrapper.find("#status-APP-2");
+  status().element.focus();
+  await status().setValue("2");
+  // Browsers take the focus from a disabled control, happy-dom doesn't.
+  document.activeElement.blur();
+  move.resolve(statuses[3]);
+  await flushPromises();
+  expect(document.activeElement).toBe(status().element);
+});
+
 it("an unanswered call ends after 90 seconds", async () => {
   fakeTime();
   const silent = () => new Promise(() => {});
