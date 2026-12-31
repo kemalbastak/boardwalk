@@ -6,11 +6,15 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use openidea_plugin::Error;
 use serde_json::{Map, Value, json};
 
-use super::{Failure, Field, Login, Move, Moved, Spec, Tracker, adf, array, outgoing, request};
+use super::{
+    Failure, Field, Login, Move, Moved, Spec, Tracker, adf, array, outgoing, request, rovo,
+};
 
-const FIELDS: &str = "summary,status,assignee,priority,issuetype,updated,labels,parent";
-const PAGE: usize = 100;
-const MAX_PAGES: usize = 10;
+pub(super) const FIELDS: &str = "summary,status,assignee,priority,issuetype,updated,labels,parent";
+pub(super) const PAGE: usize = 100;
+pub(super) const MAX_PAGES: usize = 10;
+/// The cards of a board without sprints: old finished ones would only fill it up.
+pub(super) const KANBAN_JQL: &str = "statusCategory != Done OR updated >= -14d";
 /// Refused fields named in one message.
 const MAX_REFUSED: usize = 20;
 
@@ -26,7 +30,7 @@ pub const SPEC: Spec = Spec {
     help: "Create the token at id.atlassian.com > Security > API tokens with “Create API token”.",
     login,
     open: |login| Box::new(Jira { login }),
-    browser: None,
+    browser: Some(rovo::BROWSER),
 };
 
 struct Jira {
@@ -76,30 +80,6 @@ impl Jira {
         self.send("GET", path, None)
     }
 
-    /// Jira names refused fields by id, such as `customfield_10010`: looks up what the user calls them.
-    fn name_fields(&self, key: &str, failure: Failure) -> Failure {
-        // These two have a message of their own, and another request wouldn't get through.
-        if matches!(failure.status, 401 | 429) {
-            return failure;
-        }
-        let Some(errors) = failure.body["errors"]
-            .as_object()
-            .filter(|errors| !errors.is_empty())
-        else {
-            return failure;
-        };
-        let found = self.get(&names_path(key, errors)).unwrap_or_default();
-        match explain(&failure.body, &|id| {
-            found["names"][id].as_str().unwrap_or(id).to_owned()
-        }) {
-            Some(why) => Failure {
-                message: format!("{}: {why}", SPEC.name),
-                ..failure
-            },
-            None => failure,
-        }
-    }
-
     /// `true`: the limit was hit and the list is incomplete.
     fn issues(&self, path: &str, jql: &str, out: &mut Vec<Value>) -> Result<bool, Failure> {
         let mut token = String::new();
@@ -113,11 +93,7 @@ impl Jira {
                 url.push_str(&format!("&nextPageToken={token}"));
             }
             let page = self.get(&url)?;
-            for raw in page["issues"].as_array().into_iter().flatten() {
-                if !out.iter().any(|seen| seen["key"] == raw["key"]) {
-                    out.push(card(raw));
-                }
-            }
+            add_cards(array(&page["issues"]), out);
             match page["nextPageToken"].as_str() {
                 Some(next) if !next.is_empty() && next != token && page["isLast"] != true => token = next.into(),
                 _ => return Ok(false),
@@ -149,20 +125,8 @@ impl Tracker for Jira {
     }
 
     fn board(&self, id: &str) -> Result<Value, Failure> {
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(Failure::new("Choose the board again."));
-        }
+        let id = board_number(id)?;
         let config = self.get(&format!("/rest/agile/1.0/board/{id}/configuration"))?;
-        let columns: Vec<Value> = config["columnConfig"]["columns"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|c| {
-                let statuses: Vec<&Value> = c["statuses"].as_array().into_iter().flatten().map(|s| &s["id"]).collect();
-                json!({ "name": c["name"], "statuses": statuses })
-            })
-            .collect();
-
         // Kanban boards and boards without sprints answer this call with 400.
         let sprints = match self.get(&format!("/rest/agile/1.0/board/{id}/sprint?state=active")) {
             Ok(found) => Some(found["values"].as_array().cloned().unwrap_or_default()),
@@ -170,7 +134,6 @@ impl Tracker for Jira {
             Err(f) => return Err(f),
         };
         let (mut issues, mut truncated) = (Vec::new(), false);
-        let names: Vec<&str> = sprints.iter().flatten().filter_map(|s| s["name"].as_str()).collect();
         match &sprints {
             Some(list) => {
                 for sprint in list.iter().filter_map(|s| s["id"].as_u64()) {
@@ -178,26 +141,26 @@ impl Tracker for Jira {
                 }
             }
             None => {
-                let jql = "statusCategory != Done OR updated >= -14d";
-                truncated = self.issues(&format!("/rest/software/1.0/board/{id}/issue"), jql, &mut issues)?;
+                truncated = self.issues(
+                    &format!("/rest/software/1.0/board/{id}/issue"),
+                    KANBAN_JQL,
+                    &mut issues,
+                )?;
             }
         }
-        Ok(json!({ "columns": columns, "sprint": names.join(", "), "usesSprints": sprints.is_some(), "issues": issues, "truncated": truncated }))
+        Ok(loaded(&config, sprints.as_deref(), issues, truncated))
     }
 
     fn issue(&self, key: &str) -> Result<Value, Failure> {
         let raw = self.get(&format!("/rest/api/3/issue/{}?expand=names", encode(key)))?;
         let mut issue = card(&raw);
         let fields = &raw["fields"];
-        // If acceptance criteria have their own field, recognise it by name; otherwise they are in the description.
+        // Without a field of their own the acceptance criteria are in the description.
         let acceptance = raw["names"]
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(_, name)| {
-                let name = name.as_str().unwrap_or("").to_lowercase();
-                name.contains("acceptance criteria") || name.contains("kabul kriter")
-            })
+            .filter(|(_, name)| is_acceptance(name.as_str().unwrap_or("")))
             .map(|(id, _)| adf::to_markdown(&fields[id]))
             .find(|text| !text.is_empty())
             .unwrap_or_default();
@@ -223,13 +186,94 @@ impl Tracker for Jira {
 
     fn apply(&self, key: &str, to: &Move) -> Result<Moved, Failure> {
         let id = outgoing(SPEC.name, &to.id)?;
-        self.send("POST", &format!("/rest/api/3/issue/{}/transitions", encode(key)), Some(json!({ "transition": { "id": id } })))
-            .map(|_| Moved::from(to))
-            .map_err(|failure| self.name_fields(key, failure))
+        self.send(
+            "POST",
+            &format!("/rest/api/3/issue/{}/transitions", encode(key)),
+            Some(json!({ "transition": { "id": id } })),
+        )
+        .map(|_| Moved::from(to))
+        .map_err(|failure| {
+            name_fields(failure, |errors| {
+                self.get(&names_path(key, errors))
+                    .map_or(Value::Null, |found| found["names"].clone())
+            })
+        })
     }
 }
 
-fn read_move(raw: &Value) -> Option<Move> {
+/// The number of a chosen board, which goes into addresses and tool inputs.
+pub(super) fn board_number(id: &str) -> Result<u64, Failure> {
+    let digits = id.bytes().all(|b| b.is_ascii_digit());
+    let number = digits.then(|| id.parse().ok()).flatten();
+    number.ok_or_else(|| Failure::new("Choose the board again."))
+}
+
+/// `sprints`: the active ones, `None` if the board has no sprints.
+pub(super) fn loaded(
+    config: &Value,
+    sprints: Option<&[Value]>,
+    issues: Vec<Value>,
+    truncated: bool,
+) -> Value {
+    let columns: Vec<Value> = array(&config["columnConfig"]["columns"])
+        .iter()
+        .map(|c| {
+            let statuses: Vec<&Value> = array(&c["statuses"]).iter().map(|s| &s["id"]).collect();
+            json!({ "name": c["name"], "statuses": statuses })
+        })
+        .collect();
+    let names: Vec<&str> = sprints
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s["name"].as_str())
+        .collect();
+    json!({ "columns": columns, "sprint": names.join(", "), "usesSprints": sprints.is_some(), "issues": issues, "truncated": truncated })
+}
+
+/// Adds the cards that `out` doesn't have yet.
+pub(super) fn add_cards(raws: &[Value], out: &mut Vec<Value>) {
+    for raw in raws {
+        if !out.iter().any(|seen| seen["key"] == raw["key"]) {
+            out.push(card(raw));
+        }
+    }
+}
+
+/// If acceptance criteria have a field of their own, only its name tells.
+pub(super) fn is_acceptance(field: &str) -> bool {
+    let name = field.to_lowercase();
+    name.contains("acceptance criteria") || name.contains("kabul kriter")
+}
+
+/// Jira names refused fields by id, such as `customfield_10010`; `names` looks up what the user
+/// calls them, id → name.
+pub(super) fn name_fields(
+    failure: Failure,
+    names: impl FnOnce(&Map<String, Value>) -> Value,
+) -> Failure {
+    // These two have a message of their own, and another request wouldn't get through.
+    if matches!(failure.status, 401 | 429) {
+        return failure;
+    }
+    let Some(errors) = failure.body["errors"]
+        .as_object()
+        .filter(|errors| !errors.is_empty())
+    else {
+        return failure;
+    };
+    let names = names(errors);
+    match explain(&failure.body, &|id| {
+        names[id].as_str().unwrap_or(id).to_owned()
+    }) {
+        Some(why) => Failure {
+            message: format!("{}: {why}", SPEC.name),
+            ..failure
+        },
+        None => failure,
+    }
+}
+
+pub(super) fn read_move(raw: &Value) -> Option<Move> {
     let required = raw["fields"]
         .as_object()
         .into_iter()
@@ -246,7 +290,7 @@ fn read_move(raw: &Value) -> Option<Move> {
     })
 }
 
-fn card(raw: &Value) -> Value {
+pub(super) fn card(raw: &Value) -> Value {
     let f = &raw["fields"];
     json!({
         "key": raw["key"], "summary": f["summary"], "type": f["issuetype"]["name"], "priority": f["priority"]["name"],
@@ -261,7 +305,7 @@ fn reason(body: &Value) -> Option<String> {
 }
 
 /// The limits apply to each part, so a long text never cuts off the fields after it.
-fn explain(body: &Value, name: &dyn Fn(&str) -> String) -> Option<String> {
+pub(super) fn explain(body: &Value, name: &dyn Fn(&str) -> String) -> Option<String> {
     let general = array(&body["errorMessages"])
         .iter()
         .filter_map(Value::as_str)

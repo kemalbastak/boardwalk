@@ -34,7 +34,6 @@ pub struct Tokens {
     pub refresh: String,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "returned by `renew`"))]
 pub enum Renewal {
     /// The sign-in is no longer valid: only signing in again helps.
     Refused,
@@ -77,10 +76,6 @@ fn post(url: &str, fields: &[(&str, &str)]) -> HttpRequest {
 }
 
 /// Replaces the stored tokens with new ones.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "called when the service refuses the access token")
-)]
 pub fn renew(browser: &Browser, grant: &Grant) -> Result<(), Renewal> {
     let service = &browser.service;
     let app = service.app;

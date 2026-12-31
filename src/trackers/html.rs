@@ -1,4 +1,3 @@
-#![cfg_attr(not(test), expect(dead_code, reason = "rovo.rs reads HTML bodies"))]
 //! HTML → plain text.
 
 const ATTACHMENT: &str = "[Attachment in Jira]";

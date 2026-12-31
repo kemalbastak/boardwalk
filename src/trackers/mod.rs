@@ -20,6 +20,7 @@ mod adf;
 mod html;
 pub mod jira;
 pub mod linear;
+mod rovo;
 pub mod signin;
 
 use std::cmp::Reverse;
@@ -396,10 +397,6 @@ pub fn request(
 
 pub struct Reply {
     pub body: Value,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the browser sign-in's tracker")
-    )]
     pub headers: Vec<(String, String)>,
 }
 
