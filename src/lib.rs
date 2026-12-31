@@ -50,9 +50,9 @@ impl Views for Main {
                 if op == "init" {
                     data["panel"] = (view == PANEL).into();
                 }
-                if matches!(op, "connect" | "disconnect" | "selectBoard" | "move" | "start") {
+                if let Some(event) = changed(op, &call["args"], &data) {
                     // Keep the other surface in step. It may not be open, which is fine.
-                    let _ = post(if view == PANEL { TAB } else { PANEL }, &json!({ "event": "changed", "op": op }));
+                    let _ = post(if view == PANEL { TAB } else { PANEL }, &event);
                 }
                 json!({ "id": call["id"], "data": data })
             }
@@ -106,6 +106,26 @@ fn client(ctx: &Invocation) -> Result<Box<dyn Tracker>, Error> {
     trackers::find(board["tracker"].as_str().unwrap_or(""))?.client()
 }
 
+/// What the other surface has to know after `op` succeeded with `data`; `None` if nothing changed.
+fn changed(op: &str, args: &Value, data: &Value) -> Option<Value> {
+    let mut event = json!({ "event": "changed", "op": op });
+    let key = || Value::from(args["key"].as_str().unwrap_or("").trim());
+    match op {
+        "connect" | "disconnect" | "selectBoard" => {}
+        "move" => {
+            event["key"] = key();
+            event["moved"] = data.clone();
+        }
+        "start" if data["needsCarry"].is_null() => {
+            event["key"] = key();
+            event["moved"] = data["moved"].clone();
+            event["current"] = data["current"].clone();
+        }
+        _ => return None,
+    }
+    Some(event)
+}
+
 fn answer(op: &str, args: &Value, ctx: &Invocation, task: &host::Task) -> Result<Value, Error> {
     let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_owned();
     let key = || match text("key") {
@@ -116,12 +136,15 @@ fn answer(op: &str, args: &Value, ctx: &Invocation, task: &host::Task) -> Result
         "init" => {
             let apps: Vec<Value> = trackers::ALL.iter().map(trackers::Spec::describe).collect();
             let board = chosen(ctx)?;
-            let mut state = json!({ "trackers": apps, "board": board, "me": null });
+            let mut state = json!({ "trackers": apps, "board": board, "me": null, "rejected": false });
             if let Some(spec) = board.and_then(|b| trackers::find(b["tracker"].as_str()?).ok()).filter(|spec| spec.connected()) {
                 match spec.client()?.me() {
                     Ok(me) => state["me"] = me,
                     // An expired token must not hide the way to reconnect.
-                    Err(e) => state["problem"] = e.message.into(),
+                    Err(e) => {
+                        state["rejected"] = (e.status == 401).into();
+                        state["problem"] = e.message.into();
+                    }
                 }
             }
             Ok(state)

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::trackers::{Move, jira, linear};
 use crate::{Main, flow};
+mod bridge;
 mod start;
 
 fn call(h: &MockHost, op: &str, args: Value) -> Value {
