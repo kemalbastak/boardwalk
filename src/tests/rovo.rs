@@ -442,6 +442,33 @@ fn sign_in_connects_without_typing() {
     }
 }
 
+#[test]
+fn only_jira_sites_that_can_be_used_are_offered() {
+    let h = new_host();
+    let resources = json!({ "resources": [
+        { "cloudId": "cloud-1", "name": "Acme", "url": "https://acme.atlassian.net", "products": [{ "id": "confluence" }, { "id": "jira" }] },
+        { "cloudId": "cloud-1", "name": "Again", "url": "https://acme.atlassian.net", "products": [{ "id": "jira" }] },
+        { "id": "cloud-2", "url": "https://beta.atlassian.net" },
+        { "cloudId": "cloud-3", "url": "https://docs.atlassian.net", "products": [{ "id": "confluence" }] },
+        { "cloudId": "cloud/4", "url": "https://slash.atlassian.net" },
+        { "cloudId": "c".repeat(65), "url": "https://long.atlassian.net" },
+        { "cloudId": "cloud-5", "url": "https://acme.atlassian.net.evil.com" }] });
+    except(&h, "getAccessibleAtlassianResources", Say::Data(resources));
+    let sites = jira::SPEC.browser.unwrap().sites;
+    let found: Vec<[String; 3]> = sites(&format!("Bearer {ACCESS}1"))
+        .unwrap_or_else(|f| panic!("{}", f.message))
+        .into_iter()
+        .map(|site| [site.cloud_id, site.name, site.address])
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ["cloud-1", "Acme", "acme.atlassian.net"],
+            ["cloud-2", "beta", "beta.atlassian.net"]
+        ]
+    );
+}
+
 /// The card set of `healthy`, as Jira's own API answers it.
 fn rest(r: &HttpRequest) -> Fetched {
     let doc = |content: Value| json!({ "type": "doc", "content": content });
@@ -1292,7 +1319,9 @@ fn service_refusals_are_told() {
             "getAccessibleAtlassianResources",
             Say::Text(text.into()),
         );
-        let error = sites("Bearer x").map(|_| ()).map_err(|f| f.message);
+        let error = sites(&format!("Bearer {ACCESS}1"))
+            .map(|_| ())
+            .map_err(|f| f.message);
         assert_eq!(error, Err(UNEXPECTED.into()), "{text}");
     }
     assert!(h.requests().iter().all(|r| r.timeout_ms == Some(15_000)));
