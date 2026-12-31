@@ -33,6 +33,12 @@ No AI is involved. Both come from templates, and you can edit both on the card b
 - Branch: `{key}-{summary}`. Change it with the setting "Branch name format" (`{type}` also works). A format without `{key}` is ignored.
 - Starting point of a new branch: what you enter in "Start from", otherwise the setting "Start new branches from", otherwise the main branch (`origin/HEAD`, `origin/main`, `origin/master`, `main` or `master`, in that order). If none is found, no branch is created and the error asks you to fill in the field or the setting. The plugin doesn't fetch.
 - Prompt: introduction + the card's description and acceptance criteria + your extra note. Change the introduction and the note with the settings "Prompt introduction" and "Note added to every prompt". With any introduction, the prompt says that your CLAUDE.md and project rules take precedence.
+- Your own prompt: write it in the setting "Prompt template". Leave the setting empty to keep the built-in prompt. The board shows the filled-in prompt, and you can edit it there before you start.
+  - `{key}`, `{url}` and `{app}` become the card's key, its link without the title part and the task app's name.
+  - `{card}` becomes the card's title, description and acceptance criteria. Only the first `{card}` is filled. Without one, the card goes at the end.
+  - The plugin always adds the sentence that your CLAUDE.md and project rules take precedence before your text, and always puts the card in a marked block with a warning.
+  - "Note added to every prompt" is still added at the end. "Prompt introduction" isn't used.
+  - A template longer than 20,000 characters is cut there, and the prompt says so.
 - If your CLAUDE.md has a branch rule, choose "Use my branch rule". The plugin then leaves Git alone and tells the agent to create the branch by that rule. The choice is remembered.
 
 ## Behaviour

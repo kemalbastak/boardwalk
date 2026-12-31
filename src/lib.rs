@@ -86,6 +86,7 @@ fn options() -> flow::Options {
         provider: if provider.trim().is_empty() { "claude".into() } else { provider.trim().into() },
         extra: setting("extraInstructions"),
         intro: setting("promptIntro"),
+        template: setting("promptTemplate"),
     }
 }
 
