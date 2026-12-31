@@ -60,7 +60,7 @@ No AI is involved. Both come from templates, and you can edit both on the card b
 ## Development
 
 - `src/`: Rust. `cargo test` runs against a mock IDE, a mock Jira and a mock Linear.
-- `ui/`: Vue. `cd ui && npm install && npm run dev` opens it in a browser with sample data. `npm test` runs the UI tests and `npm run build` writes to `web/`.
+- `ui/`: Vue. `cd ui && npm install && npm run dev` prints a local address that shows it in a browser with sample data. `npm test` runs the UI tests and `npm run build` writes to `web/`.
 - Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/kemalbastak.boardwalk-0.1.0.oiplugin`.
 
 ## Adding a task app
