@@ -196,10 +196,14 @@ fn healthy(tool: &str, inputs: &Value) -> Say {
         }
         "getJiraBoardIssueData" => {
             let subtasks = inputs["jql"] == SUBTASKS;
-            let jql = if subtasks { SUBTASKS } else { "sprint in (9)" };
+            let (dataset, jql) = if subtasks {
+                ("all", SUBTASKS)
+            } else {
+                ("board", "sprint in (9)")
+            };
             assert_eq!(
                 inputs,
-                &json!({ "boardId": 5, "dataset": "board", "jql": jql, "maxResults": 100, "view": "full",
+                &json!({ "boardId": 5, "dataset": dataset, "jql": jql, "maxResults": 100, "view": "full",
                     "fields": ["summary", "status", "assignee", "priority", "issuetype", "updated", "labels", "parent"] })
             );
             json!({ "issues": if subtasks { [subtask(), card(8)] } else { [card(7), card(8)] }, "isLast": true })

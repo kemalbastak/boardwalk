@@ -207,9 +207,15 @@ impl Rovo {
     }
 
     /// `true`: the limit was hit and the list is incomplete.
-    fn cards(&self, board: u64, jql: &str, out: &mut Vec<Value>) -> Result<bool, Failure> {
+    fn cards(
+        &self,
+        board: u64,
+        dataset: &str,
+        jql: &str,
+        out: &mut Vec<Value>,
+    ) -> Result<bool, Failure> {
         let fields: Vec<&str> = FIELDS.split(',').collect();
-        let mut inputs = json!({ "boardId": board, "dataset": "board", "jql": jql, "fields": fields, "maxResults": PAGE });
+        let mut inputs = json!({ "boardId": board, "dataset": dataset, "jql": jql, "fields": fields, "maxResults": PAGE });
         for _ in 0..MAX_PAGES {
             let page = self.read("getJiraBoardIssueData", inputs.clone(), true)?;
             let found = list(&page, "issues")?;
@@ -314,11 +320,14 @@ impl Tracker for Rovo {
         };
         let mut issues = Vec::new();
         let truncated = match jql {
-            Some(jql) => self.cards(board, &jql, &mut issues)?,
+            Some(jql) => self.cards(board, "board", &jql, &mut issues)?,
             None => false,
         };
         let old = if sprints.is_some() { "" } else { KANBAN_JQL };
-        let problem = jira::add_subtasks(&mut issues, old, |jql, out| self.cards(board, jql, out))?;
+        // "board" means the cards in its sprints, which would leave the subtasks out again.
+        let problem = jira::add_subtasks(&mut issues, old, |jql, out| {
+            self.cards(board, "all", jql, out)
+        })?;
         Ok(jira::loaded(&config, sprints.as_deref(), issues, truncated, problem))
     }
 
