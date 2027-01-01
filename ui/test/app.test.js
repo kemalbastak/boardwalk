@@ -698,6 +698,63 @@ it("drafts and reset cover both fields", async () => {
   expect(named(wrapper, "Reset to template")).toBeUndefined();
 });
 
+const unused = (lines, more = 0) => ({ hint: "Not all of your placeholders are used.", lines, more });
+const twoLines = ["Row 2, {team name}: a name has no spaces.", "Row 4, {key}: Boardwalk fills this one itself."];
+const listed = (wrapper) => wrapper.findAll("#unused li").map((line) => line.text());
+
+it.each([["null", { unused: null }], ["absent", {}]])("no unused placeholders, no list: %s", async (_, start) => {
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, start) });
+  await openCard(wrapper);
+  expect(wrapper.find("#unused").exists()).toBe(false);
+  expect(labelled(wrapper, "Prompt").attributes()).not.toHaveProperty("aria-describedby");
+});
+
+it.each([["tab", false], ["panel", true]])("unused placeholders are listed before the start: %s", async (_, panel) => {
+  const issue = details({}, { unused: unused(twoLines) });
+  const { wrapper, sent } = await openApp({ init: { ...init, panel }, load: threeColumns, issue, start: started });
+  await openCard(wrapper);
+  const list = wrapper.find("#unused");
+  const prompt = labelled(wrapper, "Prompt");
+
+  expect(list.attributes("role")).toBe("note");
+  expect(list.findAll("p").map((p) => p.text())).toEqual(["Not all of your placeholders are used."]);
+  expect(listed(wrapper)).toEqual(twoLines);
+  expect(before(prompt, list)).toBe(true);
+  expect(before(list, named(wrapper, startButton))).toBe(true);
+  expect(prompt.attributes("aria-describedby")).toBe("unused");
+
+  expect(named(wrapper, startButton).element.disabled).toBe(false);
+  await click(wrapper, startButton);
+  expect(sentPrompts(sent)).toEqual(["Work on APP-1."]);
+});
+
+it("the list counts what it leaves out", async () => {
+  const five = [1, 2, 3, 4, 5].map((row) => `Row ${row}: the name is missing.`);
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, { unused: unused(five, 3) }) });
+  await openCard(wrapper);
+  expect(listed(wrapper)).toEqual(five);
+  expect(wrapper.findAll("#unused p").at(-1)?.text()).toBe("And 3 more.");
+});
+
+it("a listed name is plain text", async () => {
+  const line = "Row 1, {<b>x</b>}: a name has no such characters.";
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, { unused: unused([line]) }) });
+  await openCard(wrapper);
+  expect(listed(wrapper)).toEqual([line]);
+  expect(wrapper.find("#unused b").exists()).toBe(false);
+});
+
+it("the list stays after an edit and a reset", async () => {
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, { unused: unused(twoLines) }) });
+  await openCard(wrapper);
+  await labelled(wrapper, "Prompt").setValue("My own words.");
+  expect(listed(wrapper)).toEqual(twoLines);
+
+  await click(wrapper, "Reset to template");
+  expect(labelled(wrapper, "Prompt").element.value).toBe("Work on APP-1.");
+  expect(listed(wrapper)).toEqual(twoLines);
+});
+
 describe("a failed step is reported after the user left the card", () => {
   const steps = [
     { name: "branch", state: "done", text: "Created it." },

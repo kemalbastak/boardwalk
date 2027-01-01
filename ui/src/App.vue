@@ -717,8 +717,13 @@ def stripe_webhook(request):
                 <p v-if="open.start.gitError" class="error">{{ open.start.gitError }}</p>
                 <p v-else class="now"><Icon name="branch" /><span>Now on <span class="mono">{{ open.start.current || "detached HEAD" }}</span></span></p>
                 <label>Prompt for {{ open.start.agent || "the agent" }}
-                  <textarea id="prompt" v-model="text" class="mono" rows="9" :disabled="starting" @input="keep"></textarea></label>
+                  <textarea id="prompt" v-model="text" class="mono" rows="9" :aria-describedby="open.start.unused ? 'unused' : null" :disabled="starting" @input="keep"></textarea></label>
                 <button v-if="edited" class="link reset" @click="reset">Reset to template</button>
+                <div v-if="open.start.unused" id="unused" role="note" class="muted">
+                  <p>{{ open.start.unused.hint }}</p>
+                  <ul><li v-for="(line, i) in open.start.unused.lines" :key="i">{{ line }}</li></ul>
+                  <p v-if="open.start.unused.more > 0">And {{ open.start.unused.more }} more.</p>
+                </div>
                 <p v-if="inTerminal">{{ open.start.agent || "The agent" }} starts working in a terminal as soon as you click. There is no review step, so check the prompt first.</p>
                 <div v-if="carry" class="ask" role="alert">
                   <p>Uncommitted files on <span class="mono">{{ carry.current || "detached HEAD" }}</span>: {{ carry.needsCarry }}. Move them to the new branch?</p>

@@ -113,7 +113,7 @@ export async function demo(op, args) {
     case "load":
       return { columns, issues: issues.filter((i) => i.key.startsWith(`${board.project}-`)).map((i) => ({ ...i })), sprint: board.sprint, usesSprints: true, truncated: false, current };
     case "issue":
-      return { issue: { ...issue }, start: { branch: issue.branch, base: "origin/main", branchNote, agentBranch, current, gitError: null, prompt: prompt(issue), agent: "Claude Code", terminal: false, opens: started.has(issue.key) ? "agent" : null } };
+      return { issue: { ...issue }, start: { branch: issue.branch, base: "origin/main", branchNote, agentBranch, current, gitError: null, prompt: prompt(issue), agent: "Claude Code", terminal: false, opens: started.has(issue.key) ? "agent" : null, unused: null } };
     case "move": {
       const id = args.statuses[0];
       if (board.tracker === "jira" && id === "4" && issue.statusId === "1") throw new Error("The Jira workflow doesn't allow moving this card to that column.");

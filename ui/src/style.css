@@ -182,6 +182,7 @@ textarea { resize: vertical; line-height: 1.5; padding: 8px 11px; }
 .reset { justify-self: start; min-height: 0; padding: 0; }
 .go { min-height: 38px; }
 .ask { display: grid; gap: 10px; overflow-wrap: anywhere; }
+#unused { display: grid; gap: 4px; overflow-wrap: anywhere; }
 .steps { list-style: none; padding: 0; display: grid; gap: 10px; }
 .steps li { display: flex; gap: 10px; overflow-wrap: anywhere; }
 .steps i { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--hover); color: var(--soft); }
@@ -192,7 +193,7 @@ textarea { resize: vertical; line-height: 1.5; padding: 8px 11px; }
 .body { display: grid; gap: 8px; }
 .body h2:not(:first-child) { margin-top: 12px; }
 .md { display: grid; gap: 7px; overflow-wrap: anywhere; }
-.md ul, .md ol { padding-inline-start: 20px; display: grid; gap: 4px; }
+.md ul, .md ol, #unused ul { padding-inline-start: 20px; display: grid; gap: 4px; }
 .md .ticked { text-decoration: line-through; }
 .md code, .md pre { font-family: var(--openidea-font-mono, ui-monospace, Menlo, monospace); font-size: .92em; background: var(--raise); border-radius: 4px; padding: 1px 5px; }
 .md pre { margin: 0; padding: 9px 11px; overflow-x: auto; }
