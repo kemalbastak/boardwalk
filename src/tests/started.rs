@@ -240,3 +240,19 @@ fn no_place_changes_nothing() {
     );
     assert_eq!((posts(&h), h.agent_tasks().len()), (0, 0));
 }
+
+#[test]
+fn an_unknown_project_folder_changes_nothing() {
+    let (h, _) = setup("indeterminate", "");
+    let h = h.with_capabilities(&GRANTED[1..]);
+    // Without the folder the board belongs to no project, yet the task app answers.
+    let board = json!({ "tracker": "jira", "id": "5", "name": "Team" });
+    call(&h, "selectBoard", board);
+    assert_eq!(opens(&h, "APP-7"), Value::Null);
+    let before = (h.requests().len(), h.storage());
+    let reply = start(&h, json!({ "agentBranch": true }));
+    let why = Error::Denied("project.read".into()).to_string();
+    assert_eq!(reply["error"], why);
+    assert_eq!((h.requests().len(), h.storage()), before);
+    assert!(h.agent_tasks().is_empty());
+}
