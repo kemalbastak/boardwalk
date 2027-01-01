@@ -10,7 +10,7 @@ Shows your board from Jira Cloud or Linear in OpenIDEA, as a board or as a sorta
 
 You need OpenIDEA 0.1.63 or later.
 
-With the package file, `kemalbastak.boardwalk-0.1.1.oiplugin`, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
+With the package file, `boardwalk-0.1.1.oiplugin`, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
 
 To build it yourself instead, install Rust through rustup and run this in the project folder:
 
@@ -115,7 +115,7 @@ After a start, the card has a button to get back to it:
 
 - `src/`: Rust. `cargo test` runs against a mock IDE, a mock Jira and a mock Linear.
 - `ui/`: Vue. `cd ui && npm install && npm run dev` prints a local address that shows it in a browser with sample data. `npm test` runs the UI tests and `npm run build` writes to `web/`.
-- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/kemalbastak.boardwalk-0.1.1.oiplugin`.
+- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/boardwalk-0.1.1.oiplugin`.
 
 ## Adding a task app
 
