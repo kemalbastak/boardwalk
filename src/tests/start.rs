@@ -813,6 +813,8 @@ fn names_come_from_the_settings() {
     check("my-agent", "my-agent");
     set_text(&h, "agentId", "codex");
     check("codex", "Codex");
+    set_text(&h, "agentId", "other");
+    check("other", "other");
 }
 
 #[test]
