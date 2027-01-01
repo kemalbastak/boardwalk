@@ -109,7 +109,7 @@ fn in_terminal(opt: flow::Options) -> flow::Options {
 /// Key and link of a card, each as given and as shown, in the built-in prompt and in a template. `short` fills `{url}`.
 fn check_key_and_link(key: (&str, &str), url: (&str, &str), short: &str) {
     let card = json!({ "key": key.0, "url": url.0, "summary": "Title", "description": "Text", "acceptance": "" });
-    let prompt = flow::prompt(&card, "Jira", &in_terminal(options("")));
+    let prompt = flow::prompt(&card, "Jira", &in_terminal(options(""))).text;
     assert!(
         prompt.starts_with(&format!("Work on Jira card {}. ", key.1)),
         "{prompt}"
@@ -119,7 +119,7 @@ fn check_key_and_link(key: (&str, &str), url: (&str, &str), short: &str) {
         key.1, url.1
     );
     assert!(prompt.contains(&tag), "{prompt}");
-    let prompt = flow::prompt(&card, "Jira", &in_terminal(own("{key} | {url}")));
+    let prompt = flow::prompt(&card, "Jira", &in_terminal(own("{key} | {url}"))).text;
     let filled = format!("{} | {short}", key.1);
     assert_eq!(prompt.lines().nth(2), Some(filled.as_str()), "{prompt}");
 }
@@ -132,7 +132,7 @@ fn check_own_text_and_block(typed: &str, closing: &str) {
             extra: typed.into(),
             ..in_terminal(opt)
         };
-        let prompt = flow::prompt(&card, "Jira", &opt);
+        let prompt = flow::prompt(&card, "Jira", &opt).text;
         assert_eq!(prompt.matches(typed).count(), 2, "{prompt}");
         assert_eq!(squeezed(&prompt).matches("</card").count(), 1, "{prompt}");
     }
@@ -194,7 +194,7 @@ fn card_text_names_no_skill() {
     let long = "/a/b—".repeat(200_000);
     let card =
         json!({ "key": "APP-7", "url": "", "summary": long, "description": "", "acceptance": "" });
-    let prompt = flow::prompt(&card, "Jira", &in_terminal(options("")));
+    let prompt = flow::prompt(&card, "Jira", &in_terminal(options(""))).text;
     assert!(prompt.contains(&format!("\n# {long}\n")));
 }
 

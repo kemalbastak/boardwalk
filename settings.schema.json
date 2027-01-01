@@ -48,7 +48,22 @@
       "default": "agents"
     },
     "promptIntro": { "type": "string", "title": "Prompt introduction", "description": "Working instructions placed before the card's content. If empty, the built-in text is used. Not used with your own prompt template.", "default": "" },
-    "promptTemplate": { "type": "string", "multiline": true, "title": "Prompt template", "description": "Your own text for the agent. If empty, the built-in prompt is used. {key}, {url} and {app} are replaced with the card's key, its link and the task app's name, {card} with its title, description and acceptance criteria. Without {card}, the card goes at the end. The plugin always adds the sentence that your CLAUDE.md and project rules take precedence, and always puts card text in a marked block with a warning.", "default": "" },
+    "promptTemplate": { "type": "string", "multiline": true, "title": "Prompt template", "description": "Your own text for the agent. If empty, the built-in prompt is used. {key}, {url} and {app} are replaced with the card's key, its link and the task app's name, {card} with its title, description and acceptance criteria. Turn on “Show placeholders” to see this list and to add your own. Without {card}, the card goes at the end. The plugin always adds the sentence that your CLAUDE.md and project rules take precedence, and always puts card text in a marked block with a warning.", "default": "" },
+    "showPlaceholders": { "type": "boolean", "title": "Show placeholders", "description": "Shows the built-in placeholders of the prompt template and a table for your own. Turning this off only hides them: your placeholders still fill the prompt.", "default": false },
+    "placeholders": {
+      "type": "array",
+      "title": "Your placeholders",
+      "description": "Built in: {key} is the card's key. {url} is the card's link, cut right after the key. {app} is the task app's name. {card} is the marked block with the card's title, description and acceptance criteria. Add your own in the table: with a row named tests, the word tests in braces becomes the row's text everywhere in “Prompt template”, and nowhere else. A row named key, url or app replaces that built-in value in the template; card can't be replaced. A name has 1 to 32 characters (A–Z, a–z, 0–9, - and _), and capital letters matter. If two rows have the same name, the first one counts. An empty text removes the placeholder. Placeholders inside a text aren't filled. Limits: 2,000 characters per text, the first 50 usable rows, 20,000 characters added to one prompt. A row over a limit isn't used, a placeholder over the last one stays as typed, and the board lists both before you start.",
+      "when": { "key": "showPlaceholders", "equals": true },
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "title": "Name", "default": "" },
+          "text": { "type": "string", "multiline": true, "title": "Text", "default": "" }
+        }
+      },
+      "default": []
+    },
     "extraInstructions": { "type": "string", "title": "Note added to every prompt", "default": "" }
   }
 }

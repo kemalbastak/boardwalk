@@ -3,6 +3,7 @@
 use openidea_plugin::{Error, NewTask, Project, host};
 use serde_json::{Value, json};
 
+use crate::placeholders::{self, Notes};
 use crate::started::{self, Place, Started};
 use crate::terminal;
 use crate::trackers::{Move, Tracker, move_card};
@@ -17,6 +18,8 @@ pub struct Options {
     pub extra: String,
     pub intro: String,
     pub template: String,
+    /// The user's own placeholders for the template.
+    pub own: placeholders::Own,
     /// Start runs Claude Code in a terminal instead of preparing an agent task.
     pub terminal: bool,
 }
@@ -243,38 +246,13 @@ fn short_link<'a>(url: &'a str, key: &'a str) -> &'a str {
     key
 }
 
-/// One pass, so a placeholder inside a filled value stays text. The card appears exactly once.
-fn fill(template: &str, values: &[(&str, &str)], card: &str) -> String {
-    let mut out = String::with_capacity(template.len() + card.len());
-    let mut rest = template;
-    let mut placed = false;
-    while let Some(at) = rest.find('{') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        if let Some(after) = rest.strip_prefix("{card}").filter(|_| !placed) {
-            out.push_str(card);
-            placed = true;
-            rest = after;
-        } else if let Some((after, value)) = values
-            .iter()
-            .find_map(|(name, value)| Some((rest.strip_prefix(name)?, value)))
-        {
-            out.push_str(value);
-            rest = after;
-        } else {
-            out.push('{');
-            rest = &rest[1..];
-        }
-    }
-    out.push_str(rest);
-    if !placed {
-        out.push_str("\n\n");
-        out.push_str(card);
-    }
-    out
+pub struct Prompt {
+    pub text: String,
+    /// Which of the user's placeholders aren't used, or not everywhere.
+    pub notes: Notes,
 }
 
-pub fn prompt(issue: &Value, app: &str, opt: &Options) -> String {
+pub fn prompt(issue: &Value, app: &str, opt: &Options) -> Prompt {
     let plain: Value;
     let issue = if opt.terminal {
         plain = ["key", "url", "summary", "description", "acceptance"]
@@ -289,27 +267,23 @@ pub fn prompt(issue: &Value, app: &str, opt: &Options) -> String {
     let key = attribute(raw("key"));
     let card = card_block(issue, app);
     let template = opt.template.trim();
-    let mut out = if template.is_empty() {
+    let (mut text, notes) = if template.is_empty() {
         let intro = if opt.intro.trim().is_empty() { INTRO } else { opt.intro.trim() };
-        format!("Work on {app} card {key}. {PRECEDENCE} {intro}\n\n{card}\n")
+        let text = format!("Work on {app} card {key}. {PRECEDENCE} {intro}\n\n{card}\n");
+        (text, Notes::default())
     } else {
         let url = attribute(short_link(raw("url"), raw("key")));
-        let values = [
-            ("{key}", key.as_str()),
-            ("{url}", url.as_str()),
-            ("{app}", app),
-        ];
         let template = match template.char_indices().nth(TEMPLATE_MAX) {
             Some((end, _)) => &format!("{}{TEMPLATE_CUT}", &template[..end]),
             None => template,
         };
-        let filled = fill(template, &values, &card);
-        format!("{PRECEDENCE}\n\n{filled}\n")
+        let (filled, notes) = placeholders::fill(template, [&key, &url, app], &card, &opt.own);
+        (format!("{PRECEDENCE}\n\n{filled}\n"), notes)
     };
     if !opt.extra.trim().is_empty() {
-        out.push_str(&format!("\n{}\n", opt.extra.trim()));
+        text.push_str(&format!("\n{}\n", opt.extra.trim()));
     }
-    out
+    Prompt { text, notes }
 }
 
 /// `Err` when unsure: “In Review” counts as started too, so don't guess.
@@ -337,13 +311,15 @@ pub fn pick_start<'a>(all: &'a [Move], wanted: &str) -> Result<&'a Move, String>
 pub fn preview(project: Option<&Project>, issue: &Value, app: &str, opt: &Options) -> Value {
     let branch = branch_name(issue, &opt.branch_format);
     let current = project.map(|p| git(p, &["branch", "--show-current"]));
+    let prompt = prompt(issue, app, opt);
     json!({
         "branch": branch,
         "base": project.and_then(|p| starting_point(p, "", &opt.base).ok()).unwrap_or_default(),
         "branchNote": BRANCH_NOTE,
         "current": current.as_ref().and_then(|c| c.as_ref().ok()),
         "gitError": match current { None => Some("No project is open.".to_owned()), Some(Err(e)) => Some(e.to_string()), _ => None },
-        "prompt": prompt(issue, app, opt),
+        "prompt": prompt.text,
+        "unused": prompt.notes.describe(),
         "agent": opt.agent,
         "terminal": opt.terminal,
     })

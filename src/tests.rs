@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::trackers::{Move, jira, linear};
 use crate::{Main, flow};
 mod bridge;
+mod placeholders;
 mod start;
 mod started;
 mod terminal;

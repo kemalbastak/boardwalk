@@ -1,6 +1,7 @@
 //! Boardwalk: the board in the web tab sends `{id, op, args}` and gets `{id, data}` or `{id, error}`.
 
 mod flow;
+mod placeholders;
 mod started;
 mod terminal;
 #[cfg(test)]
@@ -130,6 +131,7 @@ fn options() -> flow::Options {
         extra: setting("extraInstructions"),
         intro: setting("promptIntro"),
         template: setting("promptTemplate"),
+        own: placeholders::read(host::setting("placeholders").as_deref()),
         terminal: setting("startIn") == "terminal",
     }
 }
