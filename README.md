@@ -39,11 +39,20 @@ No AI is involved. Both come from templates, and you can edit both on the card b
 - Starting point of a new branch: what you enter in "Start from", otherwise the setting "Start new branches from", otherwise the main branch (`origin/HEAD`, `origin/main`, `origin/master`, `main` or `master`, in that order). If none is found, no branch is created and the error asks you to fill in the field or the setting. The plugin doesn't fetch.
 - Prompt: introduction + the card's description and acceptance criteria + your extra note. Change the introduction and the note with the settings "Prompt introduction" and "Note added to every prompt". With any introduction, the prompt says that your CLAUDE.md and project rules take precedence.
 - Your own prompt: write it in the setting "Prompt template". Leave the setting empty to keep the built-in prompt. The board shows the filled-in prompt, and you can edit it there before you start.
-  - `{key}`, `{url}` and `{app}` become the card's key, its link without the title part and the task app's name.
+  - `{key}`, `{url}` and `{app}` become the card's key, its link (cut right after the key) and the task app's name.
   - `{card}` becomes the card's title, description and acceptance criteria. Only the first `{card}` is filled. Without one, the card goes at the end.
   - The plugin always adds the sentence that your CLAUDE.md and project rules take precedence before your text, and always puts the card in a marked block with a warning.
   - "Note added to every prompt" is still added at the end. "Prompt introduction" isn't used.
   - A template longer than 20,000 characters is cut there, and the prompt says so.
+  - To add your own placeholders, turn on "Show placeholders" under Settings > Plugins > Boardwalk and add a row to the table "Your placeholders". A row with the Name `tests` and the Text "Run the tests before you finish" fills every `{tests}` in the template. "Show placeholders" only shows or hides the list of built-in placeholders and your table: hidden rows still fill the prompt.
+    - A row named `key`, `url` or `app` replaces that value in the template, not in the card block. `card` can't be replaced.
+    - A name has 1 to 32 characters (A–Z, a–z, 0–9, - and _), and capital letters matter. If two rows have the same name, the first one counts.
+    - An empty text removes the placeholder. Placeholders inside a text aren't filled, and a `{name}` that is neither built in nor in your table stays as typed.
+    - The limits are 2,000 characters per text, the first 50 usable rows and 20,000 characters added to one prompt. No text is cut: a row over a limit isn't used, and a placeholder over the last limit stays as typed.
+    - Rows fill "Prompt template" only, not the introduction, the note, card text or what you type on the board.
+    - A row that can't be used, or a placeholder that the last limit leaves unfilled, is listed under the prompt with the reason. Start still works.
+  - A `placeholders` table in the project's `.openidea/settings.toml` replaces yours as a whole. Each row needs both `name` and `text`, otherwise OpenIDEA ignores that table and yours is off in that project too. The list under the prompt can then be about the project's rows: change those under "This project" in Settings, not on the Global page.
+  - The texts in these rows are instructions to the agent. In a repository you don't know, read them as you would its CLAUDE.md. With a start in the terminal, `@path` in a row's text makes Claude Code read that file, and a separate word `/name` counts as your permission to run that skill.
 - With "Start in" at "Terminal", card text can't use Claude Code's `@` and `/` syntax. The card shows the prompt with these spaces added.
   - An `@` in card text gets a space behind it, so a card can't pull in files. Addresses such as `name@example.com` stay.
   - A word such as `/deploy` gets a space behind its `/`, so a card can't give Claude Code your permission to run one of your skills. Paths such as `/api/users` stay.
