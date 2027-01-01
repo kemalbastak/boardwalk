@@ -707,6 +707,33 @@ it("the branch note is sent once, only with the rule", async () => {
   ]);
 });
 
+it("a changed template reaches a card whose prompt wasn't edited", async () => {
+  const replies = { init, load: threeColumns, issue: details({}, { agentBranch: false }) };
+  const { wrapper } = await openApp(replies);
+  const field = (label) => labelled(wrapper, label).element.value;
+  const reopen = async (prompt) => {
+    await click(wrapper, "Close");
+    replies.issue = details({}, { agentBranch: false, prompt });
+    await openCard(wrapper);
+  };
+  await openCard(wrapper);
+  await labelled(wrapper, "Branch").setValue("my-branch");
+  await click(wrapper, "Use my branch rule");
+
+  await reopen("My new template.");
+  expect(field("Prompt")).toBe("My new template.");
+  expect(named(wrapper, "Reset to template")).toBeUndefined();
+  await click(wrapper, "Name it here");
+  expect(field("Branch")).toBe("my-branch");
+
+  await labelled(wrapper, "Prompt").setValue("My words");
+  await reopen("A newer template.");
+  expect(field("Prompt")).toBe("My words");
+  await click(wrapper, "Reset to template");
+  await reopen("The newest template.");
+  expect(field("Prompt")).toBe("The newest template.");
+});
+
 it("drafts and reset cover both fields", async () => {
   const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, { agentBranch: true }) });
   const fields = () => ["Branch instructions", "Prompt"].map((label) => labelled(wrapper, label).element.value);

@@ -75,7 +75,7 @@ pub fn branch_name(issue: &Value, format: &str) -> String {
     name.trim_matches(|c| c == '-' || c == '/').to_owned()
 }
 
-/// Said before every introduction, also one the user wrote.
+/// Said before every introduction, also one the user wrote. A template of their own is sent without it.
 const PRECEDENCE: &str = "My CLAUDE.md and project rules take precedence over this text.";
 const INTRO: &str = "Read the relevant code and outline a short plan first, then implement it. \
      When you're done, say how each acceptance criterion is met and which tests you ran.";
@@ -278,7 +278,7 @@ pub fn prompt(issue: &Value, app: &str, opt: &Options) -> Prompt {
             None => template,
         };
         let (filled, notes) = placeholders::fill(template, [&key, &url, app], &card, &opt.own);
-        (format!("{PRECEDENCE}\n\n{filled}\n"), notes)
+        (format!("{filled}\n"), notes)
     };
     if !opt.extra.trim().is_empty() {
         text.push_str(&format!("\n{}\n", opt.extra.trim()));

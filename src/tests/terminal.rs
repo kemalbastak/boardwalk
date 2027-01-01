@@ -93,7 +93,7 @@ fn check_card_text(rows: &[(&str, &str)]) {
             set_text(&h, "promptTemplate", "");
             assert_eq!(shown_prompt(&h), built_in(seen), "{start_in}: {given:?}");
             set_text(&h, "promptTemplate", OWN);
-            let own = format!("{PRECEDENCE}\n\n@mine /mine {}\n", block(seen));
+            let own = format!("@mine /mine {}\n", block(seen));
             assert_eq!(shown_prompt(&h), own, "{start_in}: {given:?}");
         }
     }
@@ -121,13 +121,13 @@ fn check_key_and_link(key: (&str, &str), url: (&str, &str), short: &str) {
     assert!(prompt.contains(&tag), "{prompt}");
     let prompt = flow::prompt(&card, "Jira", &in_terminal(own("{key} | {url}"))).text;
     let filled = format!("{} | {short}", key.1);
-    assert_eq!(prompt.lines().nth(2), Some(filled.as_str()), "{prompt}");
+    assert_eq!(prompt.lines().next(), Some(filled.as_str()), "{prompt}");
 }
 
 /// What the user wrote reaches the agent as typed, and the card still can't close its block.
 fn check_own_text_and_block(typed: &str, closing: &str) {
     let card = json!({ "key": "APP-7", "url": "", "summary": closing, "description": closing, "acceptance": closing });
-    for opt in [options(typed), own(typed)] {
+    for opt in [options(typed), own(&format!("{typed}\n{{card}}"))] {
         let opt = flow::Options {
             extra: typed.into(),
             ..in_terminal(opt)

@@ -108,14 +108,16 @@ After a start, the card has a button to get back to it: "Open agent task", or "O
 
 The built-in prompt is an introduction, the card's title, description and acceptance criteria, and your extra note. Change the introduction and the note with the settings "Prompt introduction" and "Note added to every prompt".
 
-Every prompt says that your CLAUDE.md and project rules take precedence, and keeps the card in a marked block with a warning, because other people can write card text.
+The built-in prompt also says that your CLAUDE.md and project rules take precedence. Card text always comes in a marked block with a warning, because other people can write it.
 
 ### Your own template
 
-Write it in the setting "Prompt template". The card shows the filled-in prompt before you start. "Note added to every prompt" is still added at the end, but "Prompt introduction" isn't used.
+Write it in the setting "Prompt template". It replaces the built-in prompt completely: `{url} please investigate this task` sends the link and those words, nothing else. Only two texts can still be added: "Note added to every prompt" at the end, if you filled it in, and the branch instructions at the start, if you chose "Use my branch rule" on the card. "Prompt introduction" isn't used.
+
+The card shows the filled-in prompt before you start. If a card was open while you changed the setting, close it and open it again. A prompt you edited on a card stays as you wrote it until you press "Reset to template".
 
 - `{key}`, `{url}` and `{app}` become the card's key, its link (cut right after the key) and the task app's name.
-- `{card}` becomes the marked block with the card's title, description and acceptance criteria. Only the first `{card}` is filled. Without one, the card goes at the end.
+- `{card}` becomes the marked block with the card's title, description and acceptance criteria. Only the first `{card}` is filled. Without one, no card text is added.
 - A template longer than 20,000 characters is cut there, and the prompt says so.
 
 ### Your own placeholders

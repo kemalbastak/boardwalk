@@ -76,7 +76,7 @@ const base = ref("");
 const note = ref(""); // how the agent should create the branch
 const text = ref("");
 const byAgent = ref(false);
-const drafts = new Map(); // edits survive closing and reopening a card
+const drafts = new Map(); // edits survive closing and reopening a card; what equals the settings stays out, so a later change there shows
 const carry = ref(null);
 const result = ref(null);
 const starting = ref(false);
@@ -457,8 +457,10 @@ const prompt = computed(() => {
 function keep() {
   const key = openKey.value;
   // A prompt built for the Agents window is reviewed there, so it must never reach a terminal, which starts at once.
-  const texts = { ...drafts.get(key)?.text, [inTerminal.value]: text.value };
-  drafts.set(key, { branch: branch.value, base: base.value, byAgent: byAgent.value, note: note.value, text: texts });
+  const own = (value, given) => (value === given ? undefined : value);
+  const { start } = open.value;
+  const texts = { ...drafts.get(key)?.text, [inTerminal.value]: own(text.value, start.prompt) };
+  drafts.set(key, { branch: own(branch.value, start.branch), base: own(base.value, start.base), byAgent: byAgent.value, note: own(note.value, template.value.note), text: texts });
 }
 function setByAgent(on) {
   byAgent.value = on;

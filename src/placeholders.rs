@@ -126,7 +126,7 @@ fn name_at(text: &str) -> Option<&str> {
     (end > 0 && text.as_bytes()[end] == b'}').then(|| &text[..end])
 }
 
-/// One pass, so a placeholder inside a filled value stays text. The card appears exactly once.
+/// One pass, so a placeholder inside a filled value stays text. The card appears at most once.
 pub fn fill(
     template: &str,
     values: [&str; VALUES.len()],
@@ -177,9 +177,5 @@ pub fn fill(
         out.push_str(value.unwrap_or(typed));
     }
     out.push_str(rest);
-    if !placed {
-        out.push_str("\n\n");
-        out.push_str(card);
-    }
     (out, notes)
 }

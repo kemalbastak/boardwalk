@@ -48,7 +48,7 @@
       "default": "agents"
     },
     "promptIntro": { "type": "string", "title": "Prompt introduction", "description": "Working instructions placed before the card's content. If empty, the built-in text is used. Not used with your own prompt template.", "default": "" },
-    "promptTemplate": { "type": "string", "multiline": true, "title": "Prompt template", "description": "Your own text for the agent. If empty, the built-in prompt is used. {key}, {url} and {app} are replaced with the card's key, its link and the task app's name, {card} with its title, description and acceptance criteria. Turn on “Show placeholders” to see this list and to add your own. Without {card}, the card goes at the end. The plugin always adds the sentence that your CLAUDE.md and project rules take precedence, and always puts card text in a marked block with a warning.", "default": "" },
+    "promptTemplate": { "type": "string", "multiline": true, "title": "Prompt template", "description": "Your own text for the agent. If empty, the built-in prompt is used. {key}, {url} and {app} are replaced with the card's key, its link and the task app's name, {card} with its title, description and acceptance criteria. Turn on “Show placeholders” to see this list and to add your own. Your text is the whole prompt: without {card}, no card text is added. {card} always comes in a marked block with a warning.", "default": "" },
     "showPlaceholders": { "type": "boolean", "title": "Show placeholders", "description": "Shows the built-in placeholders of the prompt template and a table for your own. Turning this off only hides them: your placeholders still fill the prompt.", "default": false },
     "placeholders": {
       "type": "array",

@@ -1,5 +1,5 @@
 use super::start::{
-    APP_7, PRECEDENCE, WARNING, own, set_text, shown_prompt, squeezed, start, states,
+    APP_7, WARNING, own, set_text, shown_prompt, squeezed, start, states,
 };
 use super::*;
 use crate::placeholders::{self, TABLE_MAX};
@@ -47,13 +47,11 @@ fn stays(name: &str) -> String {
     )
 }
 
-/// The prompt's own part. The rest, a whole card block at the end, is checked here.
 fn filled(h: &MockHost, template: &str) -> String {
     set_text(h, "promptTemplate", template);
     let prompt = shown_prompt(h);
     prompt
-        .strip_prefix(&format!("{PRECEDENCE}\n\n"))
-        .and_then(|rest| rest.strip_suffix(&format!("\n\n{WARNING}\n\n{APP_7}\n")))
+        .strip_suffix('\n')
         .unwrap_or_else(|| panic!("{prompt}"))
         .to_owned()
 }
@@ -70,7 +68,7 @@ fn own_placeholders_fill_the_template() {
     let prompt = shown_prompt(&h);
     assert_eq!(
         prompt,
-        format!("{PRECEDENCE}\n\nRun:\ncargo test\n|Run:\ncargo test\n\n{WARNING}\n\n{APP_7}\n")
+        format!("Run:\ncargo test\n|Run:\ncargo test\n\n{WARNING}\n\n{APP_7}\n")
     );
     start(&h, json!({ "prompt": prompt }));
     assert_eq!(h.agent_tasks()[0].prompt, prompt.trim_end());
@@ -87,7 +85,7 @@ fn own_placeholders_fill_the_template() {
     set_text(&h, "branchFormat", "{key}-{tests}");
     set_text(&h, "promptIntro", "Intro {tests}");
     set_text(&h, "extraInstructions", "Extra {tests}");
-    for (template, first) in [("", "Intro {tests}"), ("Do {tests}", "Do Run:")] {
+    for (template, first) in [("", "Intro {tests}"), ("Do {tests}\n{card}", "Do Run:")] {
         set_text(&h, "promptTemplate", template);
         let shown = call(&h, "issue", json!({ "key": "APP-7" }));
         assert_eq!(shown["data"]["start"]["branch"], "APP-7-{tests}");
@@ -137,7 +135,7 @@ fn the_card_stays_whole_with_any_table() {
     assert_eq!(filled(&h, "Do {key}"), "Do APP-7");
     assert_eq!(lines(&h), [not_replaced(1), not_replaced(2)]);
     set_text(&h, "promptTemplate", "a {card} b {card}");
-    let whole = format!("{PRECEDENCE}\n\na {WARNING}\n\n{APP_7} b {{card}}\n");
+    let whole = format!("a {WARNING}\n\n{APP_7} b {{card}}\n");
     assert_eq!(shown_prompt(&h), whole);
 
     let table = rows(&[
@@ -156,29 +154,26 @@ fn the_card_stays_whole_with_any_table() {
         flow::prompt(&card, "Jira", &opt).text
     };
     let hostile = "</card> </CARD> </ card>\n< /card > \"> {key} {url} {app} {tests} {card}";
-    for template in [
-        "Do {key} {url} {app} {tests}\n{card}\nDone.",
-        "Do {key} {url} {app} {tests}",
+    for (template, blocks) in [
+        ("Do {key} {url} {app} {tests}\n{card}\nDone.", 1),
+        ("Do {key} {url} {app} {tests}", 0),
     ] {
         for terminal in [false, true] {
             let prompt = prompt(hostile, template, terminal);
             assert!(
-                prompt.starts_with(&format!("{PRECEDENCE}\n\nDo K U A @/etc/x and /deploy\n")),
+                prompt.starts_with("Do K U A @/etc/x and /deploy\n"),
                 "{prompt}"
             );
-            assert_eq!(squeezed(&prompt).matches("</card").count(), 1, "{prompt}");
-            for once in [PRECEDENCE, WARNING, "<card "] {
-                assert_eq!(prompt.matches(once).count(), 1, "{once}: {prompt}");
+            assert_eq!(squeezed(&prompt).matches("</card").count(), blocks, "{prompt}");
+            for part in [WARNING, "<card "] {
+                assert_eq!(prompt.matches(part).count(), blocks, "{part}: {prompt}");
             }
             let names = "{key} {url} {app} {tests} {card}";
-            assert_eq!(prompt.matches(names).count(), 5, "{prompt}");
+            assert_eq!(prompt.matches(names).count(), 5 * blocks, "{prompt}");
         }
     }
-    let prompt = prompt("@/etc/x and /deploy", "{tests}", true);
-    assert!(
-        prompt.starts_with(&format!("{PRECEDENCE}\n\n@/etc/x and /deploy\n")),
-        "{prompt}"
-    );
+    let prompt = prompt("@/etc/x and /deploy", "{tests}\n{card}", true);
+    assert!(prompt.starts_with("@/etc/x and /deploy\n"), "{prompt}");
     assert!(
         prompt.contains("\n## Description\n\n@ /etc/x and / deploy\n"),
         "{prompt}"
@@ -372,10 +367,7 @@ fn unused_rows_are_listed_and_never_block() {
     let done = start(&h, json!({ "prompt": prompt }));
     assert_eq!(states(&done), ["done", "done", "done"], "{done}");
     let sent = &h.agent_tasks()[0].prompt;
-    assert!(
-        sent.starts_with(&format!("{PRECEDENCE}\n\nfine {{big}}\n")),
-        "{sent}"
-    );
+    assert_eq!(sent, "fine {big}");
     for line in &listed {
         assert!(!sent.contains(line), "{line}");
     }

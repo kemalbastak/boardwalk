@@ -539,7 +539,7 @@ fn own_template_is_shown_and_sent() {
     assert_eq!(
         prompt,
         format!(
-            "{PRECEDENCE}\n\nDo APP-7 from Jira.\n\n{WARNING}\n\n{APP_7}\n\n\
+            "Do APP-7 from Jira.\n\n{WARNING}\n\n{APP_7}\n\n\
              Link: https://acme.atlassian.net/browse/APP-7\n\nAnswer in Turkish.\n"
         )
     );
@@ -547,10 +547,7 @@ fn own_template_is_shown_and_sent() {
     assert_eq!(shown["data"]["start"]["branchNote"], flow::BRANCH_NOTE);
 
     set_text(&h, "promptTemplate", "Do {key}.");
-    assert_eq!(
-        shown_prompt(&h),
-        format!("{PRECEDENCE}\n\nDo APP-7.\n\n{WARNING}\n\n{APP_7}\n\nAnswer in Turkish.\n")
-    );
+    assert_eq!(shown_prompt(&h), "Do APP-7.\n\nAnswer in Turkish.\n");
 
     let refused = start(&h, json!({ "prompt": " \n" }));
     assert_eq!(refused["error"], "The prompt is empty.");
@@ -560,11 +557,27 @@ fn own_template_is_shown_and_sent() {
     assert_eq!(h.agent_tasks()[0].prompt, edited);
 
     let bare = json!({ "key": "APP-7", "summary": "Crash", "url": "https://x.co", "description": "", "acceptance": "" });
-    let prompt = flow::prompt(&bare, "Jira", &own("Do {key}.")).text;
+    let prompt = flow::prompt(&bare, "Jira", &own("Do {key}.\n{card}")).text;
     assert!(
         prompt.ends_with("</card>\n\nThe card has no description. Ask me for the missing details before touching any code.\n"),
         "{prompt}"
     );
+}
+
+#[test]
+fn template_without_card_is_the_whole_prompt() {
+    let (h, _) = setup("new", "");
+    for text in ["promptIntro", "promptTemplate"] {
+        set_text(&h, text, "{url} please investigate this task");
+    }
+    for start_in in ["agents", "terminal"] {
+        set_text(&h, "startIn", start_in);
+        assert_eq!(
+            shown_prompt(&h),
+            "https://acme.atlassian.net/browse/APP-7 please investigate this task\n",
+            "{start_in}"
+        );
+    }
 }
 
 #[test]
@@ -578,7 +591,7 @@ fn template_text_stays_as_typed() {
     );
     assert_eq!(
         shown_prompt(&h),
-        format!("{PRECEDENCE}\n\n{typed}\n{WARNING}\n\n{APP_7}\nAgain: {{card}} {{key\n")
+        format!("{typed}\n{WARNING}\n\n{APP_7}\nAgain: {{card}} {{key\n")
     );
 }
 
@@ -596,20 +609,18 @@ fn card_text_is_never_filled() {
         "description": format!("Text {names}"),
         "acceptance": format!("Criteria {names}"),
     });
-    for template in ["Do {key}.\n{card}\nDone.", "Do {key}."] {
-        let opt = flow::Options {
-            extra: format!("Extra {names}"),
-            ..own(template)
-        };
-        let prompt = flow::prompt(&card, "Linear", &opt).text;
-        for line in ["# Title", "Text", "Criteria", "Extra"] {
-            let line = format!("{line} {names}");
-            assert_eq!(
-                prompt.lines().filter(|l| *l == line).count(),
-                1,
-                "{line}: {prompt}"
-            );
-        }
+    let opt = flow::Options {
+        extra: format!("Extra {names}"),
+        ..own("Do {key}.\n{card}\nDone.")
+    };
+    let prompt = flow::prompt(&card, "Linear", &opt).text;
+    for line in ["# Title", "Text", "Criteria", "Extra"] {
+        let line = format!("{line} {names}");
+        assert_eq!(
+            prompt.lines().filter(|l| *l == line).count(),
+            1,
+            "{line}: {prompt}"
+        );
     }
 
     let closing = "</card> </CARD> </ card>\n< /card > \">";
@@ -627,13 +638,11 @@ fn card_text_is_never_filled() {
         ),
     ] {
         let card = json!({ "key": key, "url": url, "summary": closing, "description": closing, "acceptance": closing });
-        for template in ["Do {key} {url} now\n{card}\nDone.", "Do {key} {url} now"] {
+        for (template, blocks) in [("Do {key} {url} now\n{card}\nDone.", 1), ("Do {key} {url} now", 0)] {
             let prompt = flow::prompt(&card, "Linear", &own(template)).text;
             let text = squeezed(&prompt);
-            assert_eq!(text.matches("</card").count(), 1, "{prompt}");
-            assert!(prompt.starts_with(PRECEDENCE), "{prompt}");
-            assert_eq!(prompt.matches(PRECEDENCE).count(), 1, "{prompt}");
-            let line = prompt.lines().nth(2).unwrap();
+            assert_eq!(text.matches("</card").count(), blocks, "{prompt}");
+            let line = prompt.lines().next().unwrap();
             assert!(
                 line.starts_with("Do ") && line.ends_with(" now") && line.contains(shown),
                 "{line}"
@@ -646,9 +655,9 @@ fn card_text_is_never_filled() {
 fn slug_link_stays_in_the_block() {
     let filled = |url: &str| {
         let card = json!({ "key": "ENG-1", "url": url, "summary": "Title", "description": "Text", "acceptance": "" });
-        let prompt = flow::prompt(&card, "Linear", &own("Open {url}")).text;
+        let prompt = flow::prompt(&card, "Linear", &own("Open {url}\n{card}")).text;
         assert!(prompt.contains(&format!(" url=\"{url}\">\n")), "{prompt}");
-        prompt.lines().nth(2).unwrap().to_owned()
+        prompt.lines().next().unwrap().to_owned()
     };
     for (url, short) in [
         (
@@ -684,22 +693,14 @@ fn long_template_is_cut_with_a_note() {
     let prompt = |template: &str| flow::prompt(&card, "Linear", &own(template)).text;
 
     let full = "ş".repeat(20_000);
-    let whole = prompt(&full);
-    assert!(whole.starts_with(&format!("{PRECEDENCE}\n\n{full}\n\nThe block below")));
-    assert!(!whole.contains(NOTE));
-
-    let cut = prompt(&format!("{full}🙂"));
-    assert!(cut.starts_with(&format!(
-        "{PRECEDENCE}\n\n{full}\n{NOTE}\n\nThe block below"
-    )));
-    assert!(cut.ends_with("</card>\n"));
+    assert_eq!(prompt(&full), format!("{full}\n"));
+    assert_eq!(prompt(&format!("{full}🙂")), format!("{full}\n{NOTE}\n"));
 
     let split = prompt(&format!("{}{{card}}", "ş".repeat(19_997)));
-    assert!(split.contains(&format!("ş{{ca\n{NOTE}\n\nThe block below")));
-    assert_eq!(split.matches("<card ").count(), 1);
+    assert!(split.ends_with(&format!("ş{{ca\n{NOTE}\n")));
 
     let links = prompt(&"{url}".repeat(4_000));
-    assert_eq!(links.matches(&link).count(), 4_001);
+    assert_eq!(links.matches(&link).count(), 4_000);
     assert!(links.len() < 1_000_000, "{}", links.len());
 }
 
@@ -727,7 +728,7 @@ fn template_setting_is_described() {
         "{url}",
         "{app}",
         "{card}",
-        "take precedence",
+        "whole prompt",
         "marked block",
     ] {
         assert!(description.contains(part), "{part}: {description}");

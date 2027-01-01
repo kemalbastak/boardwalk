@@ -42,9 +42,9 @@ The user can choose another agent in the settings, or have Claude Code start at 
 
 - It comes from a fixed template, not from AI: a short instruction plus the card's title, description and acceptance criteria.
 - It can be edited on the board before starting. The introduction and an extra note can be changed in the settings.
-- Users can write their own prompt template and add their own placeholders.
+- Users can write their own prompt template and add their own placeholders. Their template is the whole prompt: nothing is added around it, and card text only where it says `{card}`.
 - The built-in prompt assumes nothing about the user's setup.
-- It says that `CLAUDE.md` and project rules take precedence.
+- The built-in prompt says that `CLAUDE.md` and project rules take precedence.
 - Card text is treated as untrusted, because other people can write it.
 
 ## Design
