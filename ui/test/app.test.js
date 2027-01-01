@@ -401,9 +401,18 @@ const labelled = (wrapper, label) => {
 };
 const columnOf = (wrapper, key) => wrapper.findAll("section").find((s) => s.find(`#card-${key}`).exists())?.attributes("aria-label");
 const shownStatus = (select) => select.element.selectedOptions[0].text;
+const pointer = (type, more) => new PointerEvent(type, { bubbles: true, pointerId: 1, buttons: type === "pointerup" ? 0 : 1, ...more });
+const carry = (wrapper, key, column, x = 40) => {
+  const from = wrapper.find(`#card-${key}`).element;
+  const target = wrapper.find(`section[aria-label="${column}"]`).element;
+  document.elementFromPoint = () => target;
+  from.setPointerCapture = () => {};
+  from.dispatchEvent(pointer("pointerdown"));
+  from.dispatchEvent(pointer("pointermove", { clientX: x }));
+  return () => from.dispatchEvent(pointer("pointerup", { clientX: x }));
+};
 const drop = async (wrapper, key, column) => {
-  await wrapper.find(`#card-${key}`).trigger("dragstart", { dataTransfer: { setData() {} } });
-  await wrapper.find(`section[aria-label="${column}"]`).trigger("drop");
+  carry(wrapper, key, column)();
   await flushPromises();
 };
 const fakeTime = () => {
@@ -817,6 +826,39 @@ it("a dropped card moves or goes back", async () => {
   expect(alert(wrapper).text()).toContain("APP-1: The workflow doesn't allow it.");
 });
 
+it("a drag shows where the card goes and doesn't open it", async () => {
+  const { wrapper, sent } = await openApp({ init, load: threeColumns, move: statuses[2], issue: new Error("opened") });
+  const release = carry(wrapper, "APP-1", "In Progress");
+  await flushPromises();
+  expect(wrapper.find("section.over").attributes("aria-label")).toBe("In Progress");
+  expect(wrapper.find(".ghost").text()).toContain("APP-1");
+
+  release();
+  await flushPromises();
+  expect(wrapper.find(".ghost").exists() || wrapper.find("section.over").exists()).toBe(false);
+  await wrapper.find("#card-APP-1").trigger("click", { detail: 1 });
+  expect(sent("issue")).toEqual([]);
+
+  await wrapper.find("#card-APP-1").trigger("click");
+  expect(sent("issue")).toHaveLength(1);
+});
+
+it.each([
+  ["a click with a shaky hand", 3, () => {}],
+  ["Escape", 40, () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))],
+  ["a cancelled pointer", 40, () => window.dispatchEvent(pointer("pointercancel"))],
+  ["a release outside the board", 40, () => { document.elementFromPoint = () => null; }],
+  ["a release the frame didn't see", 40, () => window.dispatchEvent(pointer("pointermove", { buttons: 0, clientX: 60 }))],
+])("%s moves no card", async (_, x, end) => {
+  const { wrapper, sent } = await openApp({ init, load: threeColumns, move: statuses[2] });
+  const release = carry(wrapper, "APP-1", "In Progress", x);
+  end();
+  release();
+  await flushPromises();
+  expect(sent("move")).toEqual([]);
+  expect(wrapper.find(".ghost").exists()).toBe(false);
+});
+
 it("a refused move keeps what a reload brought meanwhile", async () => {
   const reload = Promise.withResolvers();
   const move = Promise.withResolvers();
@@ -1063,7 +1105,7 @@ it("only one start or move runs", async () => {
   await click(wrapper, "Cancel");
 
   const again = named(wrapper, startButton);
-  wrapper.find('section[aria-label="Done"]').trigger("drop");
+  carry(wrapper, "APP-2", "Done")();
   again.trigger("click");
   await flushPromises();
   expect([sent("start").length, sent("move").length]).toEqual([1, 1]);

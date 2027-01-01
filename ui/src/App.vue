@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { call, inIde, mode, onChanged, wait } from "./api.js";
+import { createDrag } from "./drag.js";
 import { Avatar, Icon, Md, Priority, TypeIcon, level } from "./parts.js";
 import { createSignIn } from "./signin.js";
 import { overlay, remaining, remember } from "./sync.js";
@@ -56,9 +57,7 @@ function sortBy(by) {
 }
 const folded = reactive({});
 const query = ref("");
-const over = ref(-1);
 const saving = ref("");
-let dragged = "";
 const held = new Map(); // moves that a lagging reload must not undo
 let queue = []; // changes made elsewhere during an own move or start
 
@@ -360,8 +359,8 @@ function settle(own) {
   events.forEach(receive);
 }
 
+const { drag, grab, endsDrag } = createDrag((key, lane) => move(key, columns.value[lane]));
 async function move(key, column) {
-  over.value = -1;
   const card = find(key);
   if (!card || column.statuses.includes(card.statusId) || changing.value) return;
   if (!column.statuses.length) return fail(`No status is mapped to the “${column.name}” column.`);
@@ -604,21 +603,22 @@ def stripe_webhook(request):
       <p v-if="data.truncated" class="notice">This board is large, so some cards aren't shown.</p>
       <p v-if="hidden" class="notice">Cards hidden because their status isn't mapped to a column: {{ hidden }}</p>
 
+      <div v-if="drag.key" class="card ghost" aria-hidden="true" :style="{ left: `${drag.x}px`, top: `${drag.y}px` }"><span class="sum">{{ find(drag.key)?.summary }}</span><b>{{ drag.key }}</b></div>
+
       <main :class="{ split: openKey }">
         <p v-if="!loaded" class="center">Loading…</p>
         <p v-else-if="data.usesSprints && !data.sprint" class="center">This board has no active sprint.</p>
         <p v-else-if="!data.issues.length" class="center">There are no cards on this board.</p>
 
-        <div v-else-if="layout === 'board'" class="board">
+        <div v-else-if="layout === 'board'" class="board" :class="{ dragging: drag.key }">
           <section
-            v-for="(c, i) in columns" :key="c.name" :class="{ over: over === i }" :aria-label="c.name"
-            @dragover.prevent="over = i" @dragleave.self="over = -1" @drop.prevent="move(dragged, c)"
+            v-for="(c, i) in columns" :key="c.name" :class="{ over: drag.over === i }" :aria-label="c.name"
           >
             <h2><i class="dot" :class="kind(c)"></i>{{ c.name }}<span>{{ c.cards.length }}</span></h2>
             <button
-              v-for="k in c.cards" :id="`card-${k.key}`" :key="k.key" class="card" draggable="true"
-              :class="{ on: k.key === openKey, wait: k.key === saving, quiet: k.category === 'done' }"
-              @click="show(k.key)" @dragstart="dragged = k.key; $event.dataTransfer.setData('text/plain', k.key)" @dragend="over = -1"
+              v-for="k in c.cards" :id="`card-${k.key}`" :key="k.key" class="card"
+              :class="{ on: k.key === openKey, wait: k.key === saving || k.key === drag.key, quiet: k.category === 'done' }"
+              @click="endsDrag($event) || show(k.key)" @pointerdown="grab($event, k.key)"
             >
               <span v-if="k.parent" class="parent">{{ k.parent }}</span>
               <span class="sum">{{ k.summary }}</span>
