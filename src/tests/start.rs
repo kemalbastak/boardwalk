@@ -9,7 +9,7 @@ use super::*;
 const NO_MAIN: &str = "Couldn't find the main branch. Fill in “Start from”, or set “Start new branches from” in the settings.";
 const BAD_BASE: &str = "The starting branch isn't valid.";
 const PRECEDENCE: &str = "My CLAUDE.md and project rules take precedence over this text.";
-const GRANTED: [&str; 6] = [
+pub(super) const GRANTED: [&str; 6] = [
     "project.read",
     "storage",
     "secrets",
@@ -131,7 +131,7 @@ fn board_in(folder: &Folder) -> MockHost {
     h
 }
 
-fn start(h: &MockHost, more: Value) -> Value {
+pub(super) fn start(h: &MockHost, more: Value) -> Value {
     let mut args = json!({ "key": "APP-7", "prompt": "do it", "branch": "APP-7-x" });
     args.as_object_mut()
         .unwrap()
@@ -139,11 +139,11 @@ fn start(h: &MockHost, more: Value) -> Value {
     call(h, "start", args)
 }
 
-fn posts(h: &MockHost) -> usize {
+pub(super) fn posts(h: &MockHost) -> usize {
     h.requests().iter().filter(|r| r.method == "POST").count()
 }
 
-fn states(reply: &Value) -> Vec<&str> {
+pub(super) fn states(reply: &Value) -> Vec<&str> {
     reply["data"]["steps"]
         .as_array()
         .unwrap_or_else(|| panic!("{reply}"))
@@ -470,7 +470,7 @@ fn a_card_without_text_asks_for_details() {
     assert!(prompt.ends_with("</card>\n\nThe card has no description. Ask me for the missing details before touching any code.\n"), "{prompt}");
 }
 
-fn shown_prompt(h: &MockHost) -> String {
+pub(super) fn shown_prompt(h: &MockHost) -> String {
     let shown = call(h, "issue", json!({ "key": "APP-7" }));
     shown["data"]["start"]["prompt"]
         .as_str()
@@ -478,7 +478,7 @@ fn shown_prompt(h: &MockHost) -> String {
         .to_owned()
 }
 
-fn set_text(h: &MockHost, key: &str, text: &str) {
+pub(super) fn set_text(h: &MockHost, key: &str, text: &str) {
     h.set_setting(key, &json!(text).to_string());
 }
 

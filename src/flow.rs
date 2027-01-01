@@ -3,6 +3,7 @@
 use openidea_plugin::{Error, NewTask, Project, host};
 use serde_json::{Value, json};
 
+use crate::started::{self, Place, Started};
 use crate::trackers::{Move, Tracker, move_card};
 
 pub struct Options {
@@ -368,7 +369,7 @@ pub struct Request {
 }
 
 /// If the branch can't be created, nothing changes. If a later step fails, the other is still tried and the result is reported.
-pub fn start(project: &Project, tracker: &dyn Tracker, issue: &Value, req: &Request, opt: &Options, task: &host::Task) -> Result<Value, Error> {
+pub fn start(project: &Project, tracker: &dyn Tracker, issue: &Value, req: &Request, opt: &Options, task: &host::Task, place: &Place) -> Result<Value, Error> {
     let key = issue["key"].as_str().ok_or("Couldn't read the card.")?;
     if req.prompt.trim().is_empty() {
         return Err("The prompt is empty.".into());
@@ -401,9 +402,22 @@ pub fn start(project: &Project, tracker: &dyn Tracker, issue: &Value, req: &Requ
     }
     task.report(2, Some(3), Some("Card status done"));
     let new = NewTask { provider: opt.provider.clone(), prompt: req.prompt.clone(), fork: None };
+    let mut opens = None;
     steps.push(match host::start_agent_task(&new) {
-        Ok(_) => step("agent", "done", "The task is ready. Review it in the Agents window and send it yourself."),
+        Ok(id) => {
+            let mut text =
+                "The task is ready. Review it in the Agents window and send it yourself."
+                    .to_owned();
+            let created = Started::Agent(id);
+            match started::remember(place, &created) {
+                Ok(()) => opens = Some(created.kind()),
+                Err(e) => text.push_str(&format!(
+                    " Boardwalk couldn't remember it for this card: {e}."
+                )),
+            }
+            step("agent", "done", text)
+        }
         Err(e) => step("agent", "fail", format!("Couldn't create the agent task: {e}")),
     });
-    Ok(json!({ "steps": steps, "moved": moved, "current": git(project, &["branch", "--show-current"]).unwrap_or_default() }))
+    Ok(json!({ "steps": steps, "moved": moved, "current": git(project, &["branch", "--show-current"]).unwrap_or_default(), "opens": opens }))
 }

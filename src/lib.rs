@@ -1,6 +1,7 @@
 //! Boardwalk: the board in the web tab sends `{id, op, args}` and gets `{id, data}` or `{id, error}`.
 
 mod flow;
+mod started;
 #[cfg(test)]
 mod tests;
 mod trackers;
@@ -9,6 +10,7 @@ use openidea_plugin::views::{View, ViewEvent, Viewport, Views, WebTab};
 use openidea_plugin::{Error, Invocation, Plugin, Project, host, register_plugin};
 use serde_json::{Value, json};
 
+use started::Place;
 use trackers::signin::SignIn;
 use trackers::{Move, Tracker, move_card};
 
@@ -139,6 +141,16 @@ fn client(ctx: &Invocation) -> Result<Box<dyn Tracker>, Error> {
         .client(board["id"].as_str().unwrap_or(""))
 }
 
+/// Where a Start of card `key` is remembered.
+fn place(ctx: &Invocation, key: String) -> Result<Place, Error> {
+    let root = ctx.project().ok_or("Open a project first.")?.root()?;
+    let board = chosen(ctx)?.ok_or("Choose a board first.")?;
+    let app = trackers::find(board["tracker"].as_str().unwrap_or(""))?
+        .id
+        .to_owned();
+    Ok(Place { root, app, key })
+}
+
 /// What the other surface has to know after `op` succeeded with `data`; `None` if nothing changed.
 fn changed(op: &str, args: &Value, data: &Value) -> Option<Value> {
     let mut event = json!({ "event": "changed", "op": op });
@@ -155,6 +167,9 @@ fn changed(op: &str, args: &Value, data: &Value) -> Option<Value> {
             event["key"] = key();
             event["moved"] = data["moved"].clone();
             event["current"] = data["current"].clone();
+            if !data["opens"].is_null() {
+                event["opens"] = data["opens"].clone();
+            }
         }
         _ => return None,
     }
@@ -236,9 +251,11 @@ fn answer(
         }
         "issue" => {
             let tracker = client(ctx)?;
-            let issue = tracker.issue(&key()?)?;
+            let key = key()?;
+            let issue = tracker.issue(&key)?;
             let mut start = flow::preview(ctx.project().as_ref(), &issue, tracker.name(), &options());
             start["agentBranch"] = (host::storage::get("agentBranch")?.as_deref() == Some("true")).into();
+            start["opens"] = place(ctx, key).ok().and_then(|p| started::recall(&p)).map(|s| s.kind()).into();
             Ok(json!({ "issue": issue, "start": start }))
         }
         "move" => {
@@ -255,17 +272,23 @@ fn answer(
         "start" => {
             let project = ctx.project().ok_or("Open a project first.")?;
             let tracker = client(ctx)?;
-            let issue = tracker.issue(&key()?)?;
+            let place = place(ctx, key()?)?;
+            let issue = tracker.issue(&place.key)?;
             let agent_branch = args["agentBranch"] == true;
             // Remember the choice for the next cards.
             host::storage::set("agentBranch", if agent_branch { "true" } else { "false" })?;
             let req = flow::Request { branch: text("branch"), base: text("base"), carry: args["carry"] == true, prompt: text("prompt"), agent_branch };
-            flow::start(&project, tracker.as_ref(), &issue, &req, &options(), task)
+            flow::start(&project, tracker.as_ref(), &issue, &req, &options(), task, &place)
         }
         "open" => {
             let issue = client(ctx)?.issue(&key()?)?;
             let url = issue["url"].as_str().filter(|u| u.starts_with("https://")).ok_or("This card has no link.")?;
             host::open_url(url).map(|()| Value::Null)
+        }
+        "openTask" => {
+            let key = key()?;
+            let place = place(ctx, key).map_err(|_| started::NOTHING)?;
+            started::open(&place).map(|()| Value::Null)
         }
         "openTab" => open_tab().map(|()| Value::Null),
         "settings" => host::open_settings(None).map(|()| Value::Null),

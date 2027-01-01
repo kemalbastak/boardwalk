@@ -47,6 +47,18 @@ fn changed_carries_what_moved() {
     }
 }
 
+#[test]
+fn changed_says_what_a_start_opens() {
+    let args = json!({ "key": "APP-7" });
+    let event = json!({ "event": "changed", "op": "start", "key": "APP-7", "moved": null, "current": "APP-7-x" });
+    let mut data = json!({ "steps": [], "moved": null, "current": "APP-7-x", "opens": null });
+    assert_eq!(changed("start", &args, &data), Some(event.clone()));
+    data["opens"] = "agent".into();
+    let mut opens = event;
+    opens["opens"] = "agent".into();
+    assert_eq!(changed("start", &args, &data), Some(opens));
+}
+
 /// Git that remembers which branch it is on.
 fn branches(h: &MockHost) {
     let current = RefCell::new("main".to_owned());
@@ -111,7 +123,7 @@ fn each_surface_hears_about_the_other() {
     assert_eq!(
         tab,
         [
-            json!({ "event": "changed", "op": "start", "key": "APP-7", "moved": moved, "current": "APP-7-x" })
+            json!({ "event": "changed", "op": "start", "key": "APP-7", "moved": moved, "current": "APP-7-x", "opens": "agent" })
         ]
     );
     assert_eq!((panel.len(), &panel[0]["id"]), (1, &json!(7)));

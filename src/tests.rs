@@ -10,6 +10,7 @@ use crate::trackers::{Move, jira, linear};
 use crate::{Main, flow};
 mod bridge;
 mod start;
+mod started;
 
 fn call(h: &MockHost, op: &str, args: Value) -> Value {
     call_on(&mut Main::default(), h, op, args)
