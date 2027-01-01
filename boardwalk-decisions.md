@@ -1,17 +1,18 @@
 # Boardwalk: final decisions
 
-31 December 2026
+31 December 2026, last changed 1 January 2027
 
 - **Design:** https://claude.ai/artifact/1ZzPAmmChtaWpQNbYZAPdD
-- **Source code:** `boardwalk.zip`
+- **Original design files:** `docs/boardwalk-design`
 
 ## Product
 
 - Build a task board plugin for [OpenIDEA](https://github.com/l0ng-ai/openidea), not a general agent plugin. OpenIDEA already has a built-in agent workspace.
-- The name is **Boardwalk**, without "for Jira", because it isn't only for Jira. The plugin ID is `boardwalk`.
+- The name is **Boardwalk**, without "for Jira", because it isn't only for Jira. The plugin ID is `kemal.boardwalk`: OpenIDEA's marketplace wants the publisher's name in front.
 - The interface is in English.
 - It works with more than one task app. **Jira Cloud and Linear** come first; **Trello and YouTrack** are planned.
 - Each project remembers its own task app and board.
+- Jira is connected by signing in through the browser. An API token is the other way. Linear uses an API key.
 
 ## Core flow
 
@@ -20,6 +21,8 @@ One button on a card, "Start with Claude Code":
 1. Creates the branch.
 2. Moves the card to "In Progress".
 3. Creates a Claude Code task in OpenIDEA's Agents list with the prompt filled in. **It is never sent automatically**; the user reviews it and sends it.
+
+The user can choose another agent in the settings, or have Claude Code start at once in a terminal instead. After a start, the card has a button that leads back to the task or terminal.
 
 ## Branch
 
@@ -39,6 +42,8 @@ One button on a card, "Start with Claude Code":
 
 - It comes from a fixed template, not from AI: a short instruction plus the card's title, description and acceptance criteria.
 - It can be edited on the board before starting. The introduction and an extra note can be changed in the settings.
+- Users can write their own prompt template and add their own placeholders.
+- The built-in prompt assumes nothing about the user's setup.
 - It says that `CLAUDE.md` and project rules take precedence.
 - Card text is treated as untrusted, because other people can write it.
 
@@ -49,6 +54,7 @@ One button on a card, "Start with Claude Code":
 - An icon in OpenIDEA's right tool window bar opens a compact side panel. From there, a button opens the full board in an editor tab. Changes in one show up in the other.
 - Filters: search and assignee avatars.
 - Cards can be grouped by parent or assignee, in both views. Dragging never changes the parent or the assignee.
+- The subtasks of the cards on a Jira board are shown as cards too, whoever they are assigned to.
 - An opened card lists its subtasks and links to its parent.
 - An "On this branch" badge marks the card whose branch is checked out.
 - A side panel shows the card's details, the start flow, the description, acceptance criteria and comments.
@@ -61,4 +67,5 @@ One button on a card, "Start with Claude Code":
 - Rust for the plugin code, Vue for the interface.
 - Every task app sits behind one shared interface. Adding one means a new file and its permissions; the board, branch and agent flow stay the same.
 - Cards are read from Jira's new `/rest/software/1.0` addresses, because the old ones [stop working on 30 January 2027](https://community.atlassian.com/forums/discussion/3321684/jira-software-rest-agile-issue-list-apis-are-being-retired-migrate-before-30-january-2027).
-- API tokens are stored in the system keychain.
+- Jira leaves subtasks of team-managed projects out of its sprints, so they are requested separately, by parent.
+- Logins, API tokens and keys are stored in the system keychain.

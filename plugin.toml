@@ -1,6 +1,6 @@
-id = "boardwalk"
+id = "kemal.boardwalk"
 name = "Boardwalk"
-version = "1.1.2"
+version = "1.2.0"
 description = "Shows your Jira Cloud or Linear board in OpenIDEA. From a card, one button creates a branch, moves the card to In Progress and prepares a coding agent task with the description and acceptance criteria."
 authors = ["Kemal"]
 license = "MIT"
@@ -9,6 +9,26 @@ icon = "icons/board.svg"
 engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 activation = ["on-command:*"]
+
+[[screenshots]]
+path = "screenshots/board.png"
+alt = "The board with cards in four columns, and a badge on the card whose branch is checked out"
+
+[[screenshots]]
+path = "screenshots/start-work.png"
+alt = "An opened card with the branch name, the starting point and the prompt for Claude Code, all editable"
+
+[[screenshots]]
+path = "screenshots/by-parent.png"
+alt = "The board grouped by parent, with the progress of each group"
+
+[[screenshots]]
+path = "screenshots/subtasks.png"
+alt = "An opened card with its subtasks, description and acceptance criteria"
+
+[[screenshots]]
+path = "screenshots/list-light.png"
+alt = "The list in the light theme, grouped by assignee"
 
 [capabilities]
 required = ["project.read", "storage", "secrets"]
