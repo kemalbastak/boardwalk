@@ -90,6 +90,17 @@ describe("events received during an own call", () => {
     expect(remaining(queue, { key: "BW-1", moved: null, current: "x" })).toStrictEqual([{ op: "start", key: "BW-1", moved: doing }]);
   });
 
+  it.each([
+    ["the same card", { key: "BW-1", opens: "terminal" }, undefined],
+    ["another card", { key: "BW-2", opens: "terminal" }, "agent"],
+    ["nothing created", { key: "BW-1", opens: null }, "agent"],
+    ["a failed call", null, "agent"],
+  ])("an own start's task beats an earlier one: %s", (_, own, opens) => {
+    const [left] = remaining([{ op: "start", key: "BW-1", moved: null, opens: "agent" }], own);
+
+    expect(left.opens).toBe(opens);
+  });
+
   it("a failed own call changes nothing", () => {
     const queue = [
       { op: "start", key: "BW-1", moved: doing, current: "a" },

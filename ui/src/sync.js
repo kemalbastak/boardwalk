@@ -29,6 +29,7 @@ export const remaining = (queue, own) =>
   queue.map((event) => {
     let left = event;
     if (own?.moved && event.key === own.key) left = without(left, "moved");
+    if (own?.opens && event.key === own.key) left = without(left, "opens");
     if (typeof own?.current === "string") left = without(left, "current");
     return left;
   });

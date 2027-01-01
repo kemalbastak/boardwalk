@@ -53,6 +53,7 @@ const issues = [
 let current = issues.find((i) => i.key === "APP-131").branch;
 let dirty = 2;
 let agentBranch = false;
+const started = new Set();
 const branchNote = "Before touching any code, create a branch for this card. Choose its name and starting point from the branch rule in my CLAUDE.md and project rules. If there are uncommitted changes, or you can't find such a rule, ask me first.\n\n";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const find = (key) => issues.find((i) => i.key === key);
@@ -112,7 +113,7 @@ export async function demo(op, args) {
     case "load":
       return { columns, issues: issues.filter((i) => i.key.startsWith(`${board.project}-`)).map((i) => ({ ...i })), sprint: board.sprint, usesSprints: true, truncated: false, current };
     case "issue":
-      return { issue: { ...issue }, start: { branch: issue.branch, base: "origin/main", branchNote, agentBranch, current, gitError: null, prompt: prompt(issue), agent: "Claude Code" } };
+      return { issue: { ...issue }, start: { branch: issue.branch, base: "origin/main", branchNote, agentBranch, current, gitError: null, prompt: prompt(issue), agent: "Claude Code", terminal: false, opens: started.has(issue.key) ? "agent" : null } };
     case "move": {
       const id = args.statuses[0];
       if (board.tracker === "jira" && id === "4" && issue.statusId === "1") throw new Error("The Jira workflow doesn't allow moving this card to that column.");
@@ -139,8 +140,11 @@ export async function demo(op, args) {
         steps.push({ name: "status", state: "done", text: "Moved the card to “In Progress”." });
       }
       steps.push({ name: "agent", state: "done", text: "The task is ready. Review it in the Agents window and send it yourself." });
-      return { steps, moved, current };
+      started.add(issue.key);
+      return { steps, moved, current, opens: "agent" };
     }
+    case "openTask":
+      throw new Error("This is sample data, so there is no task to open.");
     default:
       return null;
   }

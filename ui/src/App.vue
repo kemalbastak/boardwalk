@@ -335,9 +335,10 @@ function patch(key, moved) {
   if (!moved) return;
   for (const card of [find(key), open.value?.issue]) if (card?.key === key) Object.assign(card, moved);
 }
-function apply({ key, moved, current }) {
+function apply({ key, moved, current, opens }) {
   remember(held, key, moved, Date.now());
   patch(key, moved);
+  if (opens && open.value && openKey.value === key) open.value.start.opens = opens;
   if (typeof current !== "string") return;
   data.current = current;
   if (open.value) open.value.start.current = current;
@@ -399,7 +400,7 @@ async function show(key) {
     base.value = draft?.base ?? got.start.base;
     byAgent.value = draft?.byAgent ?? got.start.agentBranch;
     note.value = draft?.note ?? template.value.note;
-    text.value = draft?.text ?? template.value.text;
+    text.value = draft?.text[inTerminal.value] ?? template.value.text;
     await nextTick();
     panel.value?.focus();
   } catch (e) {
@@ -407,6 +408,7 @@ async function show(key) {
     fail(e.message);
   }
 }
+const inTerminal = computed(() => Boolean(open.value?.start.terminal));
 const template = computed(() => ({ note: open.value?.start.branchNote.trim(), text: open.value?.start.prompt }));
 const edited = computed(() => text.value !== template.value.text || (byAgent.value && note.value !== template.value.note));
 const prompt = computed(() => {
@@ -414,7 +416,10 @@ const prompt = computed(() => {
   return rule ? `${rule}\n\n${text.value}` : text.value;
 });
 function keep() {
-  drafts.set(openKey.value, { branch: branch.value, base: base.value, byAgent: byAgent.value, note: note.value, text: text.value });
+  const key = openKey.value;
+  // A prompt built for the Agents window is reviewed there, so it must never reach a terminal, which starts at once.
+  const texts = { ...drafts.get(key)?.text, [inTerminal.value]: text.value };
+  drafts.set(key, { branch: branch.value, base: base.value, byAgent: byAgent.value, note: note.value, text: texts });
 }
 function setByAgent(on) {
   byAgent.value = on;
@@ -442,12 +447,12 @@ async function start(withChanges = false) {
   carry.value = null;
   error.value = "";
   try {
-    const r = await ask("start", { key, branch: branch.value, base: base.value, agentBranch: byAgent.value, prompt: prompt.value, carry: withChanges });
+    const r = await ask("start", { key, branch: branch.value, base: base.value, agentBranch: byAgent.value, prompt: prompt.value, carry: withChanges, terminal: inTerminal.value });
     if (r.needsCarry) {
       if (openKey.value === key) carry.value = r;
       return;
     }
-    own = { key, moved: r.moved, current: r.current };
+    own = { key, moved: r.moved, current: r.current, opens: r.opens };
     apply(own);
     if (openKey.value === key) result.value = r;
     problem = r.steps.filter((s) => s.state === "fail").map((s) => s.text).join(" ");
@@ -463,6 +468,12 @@ async function start(withChanges = false) {
   }
 }
 const act = (op) => run(() => call(op));
+async function startAgain() {
+  result.value = carry.value = null;
+  await nextTick();
+  document.getElementById("prompt")?.focus();
+}
+const openTask = () => run(() => call("openTask", { key: openKey.value }));
 const openInApp = () => run(() => ask("open", { key: openKey.value }));
 
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "short" });
@@ -683,6 +694,12 @@ def stripe_webhook(request):
               <ol v-if="result" class="steps" role="status">
                 <li v-for="s in result.steps" :key="s.name" :class="s.state"><i><Icon :name="s.state === 'done' ? 'check' : s.state === 'fail' ? 'close' : 'down'" /></i><span>{{ s.text }}</span></li>
               </ol>
+              <template v-if="open.start.opens">
+                <button type="button" :disabled="busy || starting" @click="openTask"><Icon name="open" />{{ open.start.opens === "terminal" ? "Open terminal" : "Open agent task" }}</button>
+                <p v-if="open.start.opens === 'terminal'" class="muted">Claude Code was started in a terminal from this card. The button shows it while it is still running in this window.</p>
+                <p v-else class="muted">Boardwalk created an agent task from this card. It can't see whether you sent or deleted the task.</p>
+              </template>
+              <button v-if="result" type="button" class="link reset" @click="startAgain">Start again</button>
               <template v-else>
                 <div class="seg wide" role="group" aria-label="Who creates the branch">
                   <button :aria-pressed="!byAgent" :disabled="starting" @click="byAgent && setByAgent(false)">Name it here</button>
@@ -702,12 +719,13 @@ def stripe_webhook(request):
                 <label>Prompt for {{ open.start.agent || "the agent" }}
                   <textarea id="prompt" v-model="text" class="mono" rows="9" :disabled="starting" @input="keep"></textarea></label>
                 <button v-if="edited" class="link reset" @click="reset">Reset to template</button>
+                <p v-if="inTerminal">{{ open.start.agent || "The agent" }} starts working in a terminal as soon as you click. There is no review step, so check the prompt first.</p>
                 <div v-if="carry" class="ask" role="alert">
                   <p>Uncommitted files on <span class="mono">{{ carry.current || "detached HEAD" }}</span>: {{ carry.needsCarry }}. Move them to the new branch?</p>
                   <div class="row"><button class="primary" :disabled="changing" @click="start(true)">Move and start</button><button @click="carry = null">Cancel</button></div>
                 </div>
                 <button v-else class="primary go" :disabled="changing || !text.trim() || (!byAgent && (!!open.start.gitError || !branch.trim()))" @click="start()">
-                  <Icon name="agent" />{{ starting ? "Starting…" : `Start with ${open.start.agent || "the agent"}` }}
+                  <Icon name="agent" />{{ starting ? "Starting…" : `${open.start.opens ? "Start again" : "Start"} with ${open.start.agent || "the agent"}` }}
                 </button>
               </template>
             </div>

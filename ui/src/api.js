@@ -30,7 +30,7 @@ export const mode = { demo: !inIde };
 
 const unanswered = (op) =>
   op === "start"
-    ? "The plugin didn't respond in time. Check the branch, the card and the Agents list before you start again."
+    ? "The plugin didn't respond in time. Check the branch, the card and the Agents list or the terminal tabs before you start again."
     : "The plugin didn't respond. Refresh and try again.";
 
 export function call(op, args = {}) {

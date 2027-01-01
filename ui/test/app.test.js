@@ -383,7 +383,7 @@ const threeColumns = {
 const branchNote = "Create the branch by my rule.\n\n";
 const details = (issue = {}, start = {}) => ({
   issue: { ...card("APP-1", "First card"), description: "", acceptance: "", comments: [], ...issue },
-  start: { branch: "APP-1-first-card", base: "origin/main", branchNote, agentBranch: false, current: "main", gitError: null, prompt: "Work on APP-1.", agent: "Claude Code", ...start },
+  start: { branch: "APP-1-first-card", base: "origin/main", branchNote, agentBranch: false, current: "main", gitError: null, prompt: "Work on APP-1.", agent: "Claude Code", terminal: false, opens: null, ...start },
 });
 const started = {
   steps: [{ name: "branch", state: "done", text: "Created it." }, { name: "status", state: "done", text: "Moved it." }, { name: "agent", state: "done", text: "Task is ready." }],
@@ -422,7 +422,7 @@ it("start sends what is on screen", async () => {
   await labelled(wrapper, "Prompt").setValue("My own words.");
   await click(wrapper, startButton);
 
-  expect(sent("start")).toEqual([{ key: "APP-1", branch: "my-branch", base: "develop", agentBranch: false, prompt: "My own words.", carry: false }]);
+  expect(sent("start")).toEqual([{ key: "APP-1", branch: "my-branch", base: "develop", agentBranch: false, prompt: "My own words.", carry: false, terminal: false }]);
   expect(wrapper.findAll(".steps li").map((s) => s.text())).toEqual(["Created it.", "Moved it.", "Task is ready."]);
 });
 
@@ -494,6 +494,165 @@ it.each([
 
   await base.setValue("");
   expect(base.attributes("placeholder")).toBe(placeholder);
+});
+
+const before = (first, second) => Boolean(first.element.compareDocumentPosition(second.element) & Node.DOCUMENT_POSITION_FOLLOWING);
+const agentHint = "Boardwalk created an agent task from this card. It can't see whether you sent or deleted the task.";
+const terminalHint = "Claude Code was started in a terminal from this card. The button shows it while it is still running in this window.";
+const notice = "Claude Code starts working in a terminal as soon as you click. There is no review step, so check the prompt first.";
+
+it("a card that was never started looks as before", async () => {
+  const issue = details({}, { terminal: undefined, opens: undefined });
+  const { wrapper, sent } = await openApp({ init, load: threeColumns, issue, start: offline });
+  await openCard(wrapper);
+  const area = wrapper.find(".flow");
+
+  expect(area.findAll("button").map((b) => b.text())).toEqual(["Name it here", "Use my branch rule", startButton]);
+  expect(area.findAll("p").map((p) => p.text())).toEqual(["Now on main"]);
+  await click(wrapper, startButton);
+  expect(sent("start").map((args) => args.terminal)).toEqual([false]);
+});
+
+it.each([
+  ["agent", "Open agent task", agentHint],
+  ["terminal", "Open terminal", terminalHint],
+])("a started card opens its task: %s", async (opens, name, hint) => {
+  const held = Promise.withResolvers();
+  const replies = { init, load: threeColumns, issue: details({}, { opens }), openTask: () => held.promise, start: () => new Promise(() => {}) };
+  const { wrapper, sent } = await openApp(replies);
+  await openCard(wrapper);
+  expect(wrapper.find(".flow").text()).toContain(hint);
+
+  await click(wrapper, name);
+  await click(wrapper, name);
+  expect(sent("openTask")).toEqual([{ key: "APP-1" }]);
+
+  held.resolve(null);
+  await flushPromises();
+  expect(named(wrapper, name).element.disabled).toBe(false);
+  await click(wrapper, "Start again with Claude Code");
+  expect(named(wrapper, name).element.disabled).toBe(true);
+});
+
+it("a task that can't be opened says why", async () => {
+  const refusal = "Boardwalk isn't allowed to open the task. Allow ide.commands under Settings > Plugins > Boardwalk > Permissions, or open the task in the Agents window.";
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, { opens: "agent" }), openTask: new Error(refusal) });
+  await openCard(wrapper);
+  await click(wrapper, "Open agent task");
+
+  expect(alert(wrapper).text()).toContain(refusal);
+  expect(named(wrapper, "Start again with Claude Code").element.disabled).toBe(false);
+});
+
+it.each([
+  ["a created task", "agent", "Start again with Claude Code"],
+  ["a failed agent step", null, startButton],
+])("start again brings the form back with the edits: %s", async (_, opens, again) => {
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details(), start: { ...started, opens } });
+  await openCard(wrapper);
+  await labelled(wrapper, "Branch").setValue("my-branch");
+  await labelled(wrapper, "Prompt").setValue("My own words.");
+  await click(wrapper, startButton);
+  expect(wrapper.findAll(".steps li")).toHaveLength(3);
+  expect(Boolean(named(wrapper, "Open agent task"))).toBe(opens === "agent");
+
+  await click(wrapper, "Start again");
+  expect(wrapper.find(".steps").exists()).toBe(false);
+  expect(["Branch", "Prompt"].map((label) => labelled(wrapper, label).element.value)).toEqual(["my-branch", "My own words."]);
+  expect(document.activeElement).toBe(wrapper.find("#prompt").element);
+  expect(named(wrapper, again)).toBeDefined();
+  expect(named(wrapper, "Start again")).toBeUndefined();
+});
+
+it("a start in the terminal is announced", async () => {
+  const refusal = "The prompt is 5000 bytes, and a start in the terminal takes at most 4096. Shorten it, or set “Start in” to Agents window.";
+  const replies = { init, load: threeColumns, issue: details({}, { terminal: true }), start: { needsCarry: 2, current: "main" } };
+  const { wrapper, sent } = await openApp(replies);
+  await openCard(wrapper);
+  await labelled(wrapper, "Prompt").setValue("My own words.");
+  const announced = (button) => {
+    const text = wrapper.findAll(".flow p").find((p) => p.text() === notice);
+    return Boolean(text) && before(text, named(wrapper, button));
+  };
+  expect(announced(startButton)).toBe(true);
+
+  await click(wrapper, startButton);
+  expect(announced("Move and start")).toBe(true);
+
+  replies.start = new Error(refusal);
+  await click(wrapper, "Move and start");
+  expect(sent("start").map((args) => args.terminal)).toEqual([true, true]);
+  expect(alert(wrapper).text()).toContain(refusal);
+  expect(labelled(wrapper, "Prompt").element.value).toBe("My own words.");
+  expect(announced(startButton)).toBe(true);
+});
+
+describe("the other surface's start brings the button", () => {
+  const event = (key) => ({ op: "start", key, moved: null, current: "main", opens: "agent" });
+
+  it("on the open card only", async () => {
+    const { wrapper, push } = await openApp({ init, load: threeColumns, issue: details() });
+    await openCard(wrapper);
+    await push(event("APP-2"));
+    expect(named(wrapper, "Open agent task")).toBeUndefined();
+
+    await push(event("APP-1"));
+    expect(named(wrapper, "Open agent task")).toBeDefined();
+  });
+
+  it("without disturbing a card that still loads", async () => {
+    const held = Promise.withResolvers();
+    const { wrapper, push } = await openApp({ init, load: threeColumns, issue: () => held.promise });
+    await openCard(wrapper);
+    await push(event("APP-1"));
+    held.resolve(details({}, { opens: "agent" }));
+    await flushPromises();
+
+    expect(alert(wrapper).exists()).toBe(false);
+    expect(named(wrapper, "Open agent task")).toBeDefined();
+  });
+});
+
+it("an own start beats an earlier one elsewhere", async () => {
+  const held = Promise.withResolvers();
+  const { wrapper, push } = await openApp({ init, load: threeColumns, issue: details({}, { terminal: true }), start: () => held.promise });
+  await openCard(wrapper);
+  await click(wrapper, startButton);
+  await push({ op: "start", key: "APP-1", moved: null, current: "main", opens: "agent" });
+  held.resolve({ ...started, opens: "terminal" });
+  await flushPromises();
+
+  expect(named(wrapper, "Open terminal")).toBeDefined();
+  expect(named(wrapper, "Open agent task")).toBeUndefined();
+});
+
+it.each([
+  ["the prompt edited", "My own words.", "My own words."],
+  ["only the branch edited", null, "Work on APP-1."],
+])("prompt edits stay with their mode: %s", async (_, words, kept) => {
+  const replies = { init, load: threeColumns, issue: details(), start: offline };
+  const { wrapper, sent } = await openApp(replies);
+  const shown = () => ["Branch", "Prompt"].map((label) => labelled(wrapper, label).element.value);
+  const reopen = async (terminal) => {
+    await click(wrapper, "Close");
+    replies.issue = details({}, terminal ? { terminal, prompt: "Built for the terminal." } : {});
+    await openCard(wrapper);
+  };
+  await openCard(wrapper);
+  await labelled(wrapper, "Branch").setValue("my-branch");
+  if (words) await labelled(wrapper, "Prompt").setValue(words);
+
+  await reopen(true);
+  expect(shown()).toEqual(["my-branch", "Built for the terminal."]);
+  await click(wrapper, startButton);
+  expect(sentPrompts(sent)).toEqual(["Built for the terminal."]);
+
+  await labelled(wrapper, "Prompt").setValue("Terminal words.");
+  await click(wrapper, "Reset to template");
+  expect(shown()).toEqual(["my-branch", "Built for the terminal."]);
+
+  await reopen(false);
+  expect(shown()).toEqual(["my-branch", kept]);
 });
 
 it("the branch note is sent once, only with the rule", async () => {
@@ -789,6 +948,25 @@ it("sample moves can't reach the real board", async () => {
   expect(columnOf(wrapper, "APP-142")).toBe("To Do");
 });
 
+it("sample data has no task to open", async () => {
+  fakeTime();
+  vi.resetModules();
+  const { demo } = await import("../src/demo.js");
+  const ask = async (op, args) => {
+    const reply = demo(op, args);
+    reply.catch(() => {});
+    await vi.advanceTimersByTimeAsync(1_000);
+    return reply;
+  };
+  const opens = async (key) => (await ask("issue", { key })).start.opens;
+  expect(await opens("APP-131")).toBe(null);
+
+  const reply = await ask("start", { key: "APP-131", branch: "my-branch", agentBranch: false, carry: true });
+  expect(reply.opens).toBe("agent");
+  expect([await opens("APP-131"), await opens("APP-142")]).toEqual(["agent", null]);
+  await expect(ask("openTask", { key: "APP-131" })).rejects.toThrow("This is sample data, so there is no task to open.");
+});
+
 it("a push reloads a failed view", async () => {
   const replies = { init: offline };
   const { wrapper, push } = await openApp(replies);
@@ -879,7 +1057,7 @@ it("an unanswered call ends after 90 seconds", async () => {
   await pass(89_000);
   expect(alert(wrapper).exists()).toBe(false);
   await pass(1_000);
-  expect(alert(wrapper).text()).toContain("The plugin didn't respond in time. Check the branch, the card and the Agents list before you start again.");
+  expect(alert(wrapper).text()).toContain("The plugin didn't respond in time. Check the branch, the card and the Agents list or the terminal tabs before you start again.");
   expect(named(wrapper, startButton).element.disabled).toBe(false);
 
   replies.load = silent;
