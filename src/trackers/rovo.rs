@@ -338,6 +338,7 @@ impl Tracker for Rovo {
         issue["description"] = show(&fields["description"]).into();
         issue["acceptance"] = acceptance.into();
         issue["comments"] = self.comments(key)?.into();
+        issue["subtasks"] = jira::subtasks(fields);
         Ok(issue)
     }
 

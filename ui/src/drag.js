@@ -6,7 +6,7 @@ const STEP = 12;
 
 // Pointer events, because OpenIDEA's window keeps the browser's drag and drop events for files (dragDropEnabled).
 export function createDrag(drop) {
-  const drag = reactive({ key: "", over: -1, x: 0, y: 0 });
+  const drag = reactive({ key: "", row: "", over: -1, x: 0, y: 0 });
   let moved = false;
   let stop = () => {};
 
@@ -15,18 +15,19 @@ export function createDrag(drop) {
     moved = false;
     if (event.button || event.pointerType === "touch") return;
     const card = event.currentTarget;
-    const lanes = card.closest(".board");
+    const board = card.closest(".board");
+    const row = card.closest(".cells");
     const from = { x: event.clientX, y: event.clientY };
     let scrolling;
 
     const aim = () => {
       const lane = document.elementFromPoint(drag.x, drag.y)?.closest("section");
-      drag.over = [...lanes.children].indexOf(lane);
+      drag.over = [...row.children].indexOf(lane);
     };
     const scroll = () => {
-      const box = lanes.getBoundingClientRect();
+      const box = board.getBoundingClientRect();
       const step = (at, start, end) => (at < start + EDGE ? -STEP : at > end - EDGE ? STEP : 0);
-      lanes.scrollBy(step(drag.x, box.left, box.right), step(drag.y, box.top, box.bottom));
+      board.scrollBy(step(drag.x, box.left, box.right), step(drag.y, box.top, box.bottom));
       aim();
     };
     const follow = (e) => {
@@ -36,6 +37,7 @@ export function createDrag(drop) {
       if (!drag.key) {
         moved = true;
         drag.key = key;
+        drag.row = row.dataset.row;
         card.setPointerCapture(e.pointerId);
         scrolling = setInterval(scroll, 16);
       }

@@ -238,6 +238,7 @@ fn linear_card(state: &str) -> Value {
     json!({ "identifier": "ENG-4", "title": "Crash on start", "url": "https://linear.app/acme/issue/ENG-4", "description": "Steps\n- [ ] no crash",
         "priority": 1.0, "priorityLabel": "Urgent", "updatedAt": "2026-12-30T10:00:00.000Z", "state": { "id": state, "name": state, "type": if state == "s2" { "started" } else { "unstarted" } },
         "assignee": null, "parent": null, "project": { "name": "Mobile" }, "labels": { "nodes": [{ "name": "Bug" }] },
+        "children": { "nodes": [{ "identifier": "ENG-5", "title": "Add a test", "state": { "id": "s4", "name": "Done", "type": "completed" } }] },
         "comments": { "nodes": [{ "body": "old", "createdAt": "2026-12-01T00:00:00Z", "user": null }, { "body": "new", "createdAt": "2026-12-02T00:00:00Z", "user": { "displayName": "Bo" } }] } })
 }
 
@@ -276,6 +277,9 @@ fn linear_uses_the_same_flow() {
     assert_eq!((board["sprint"].as_str(), board["issues"].as_array().unwrap().len()), (Some("Cycle 7"), 2));
     let shown = &call(&h, "issue", json!({ "key": "ENG-4" }))["data"];
     assert_eq!((shown["issue"]["type"].as_str(), shown["issue"]["comments"][0]["text"].as_str()), (Some("Bug"), Some("new")));
+    assert_eq!((&shown["issue"]["parent"], &shown["issue"]["parentKey"]), (&json!("Mobile"), &Value::Null));
+    let subtask = &shown["issue"]["subtasks"][0];
+    assert_eq!((&subtask["key"], &subtask["summary"], &subtask["category"]), (&json!("ENG-5"), &json!("Add a test"), &json!("done")));
     let done = call(&h, "start", json!({ "key": "ENG-4", "branch": shown["start"]["branch"], "prompt": shown["start"]["prompt"] }));
     assert!(done["data"]["steps"].as_array().unwrap().iter().all(|s| s["state"] == "done"), "{done}");
     assert!(h.agent_tasks()[0].prompt.starts_with("Work on Linear card ENG-4."));

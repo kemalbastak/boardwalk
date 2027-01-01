@@ -10,9 +10,11 @@
 //!
 //! Shapes shared by all trackers:
 //! - card: `key, summary, type, priority, statusId, status, category, assignee, assigneeId,
-//!   parent, labels, updated`; `category` is `new`, `indeterminate` (started) or `done`.
+//!   parent, parentKey, labels, updated`; `category` is `new`, `indeterminate` (started) or `done`.
+//!   `parentKey` is null when `parent` is only a name, such as a Linear project.
 //! - full card: the above plus `url, description, acceptance` (Markdown) and
-//!   `comments: [{ author, at, text }]`, newest first.
+//!   `comments: [{ author, at, text }]`, newest first, and `subtasks: [card]`, where only
+//!   `key, summary, type, statusId, status, category` are sure to be filled.
 //! - move: [`Move`]; an unknown target status has the `status_id` "", then the card isn't moved to a column.
 //! - board: `columns: [{ name, statuses: [statusId] }], issues: [card], sprint, usesSprints, truncated`.
 

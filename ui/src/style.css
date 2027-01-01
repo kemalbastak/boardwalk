@@ -122,9 +122,10 @@ main.split { grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); }
 .board { display: flex; gap: 10px; padding: 14px 18px 18px; overflow: auto; }
 section { flex: 1 0 200px; max-width: 340px; min-height: 100%; height: max-content; background: var(--lane); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 7px; }
 .split section { flex-basis: 184px; }
+.lane, .cells { display: contents; }
 section.over { box-shadow: inset 0 0 0 2px var(--accent); }
 section h2 { display: flex; align-items: center; gap: 8px; padding: 5px 5px 6px; }
-section h2 span, .group span { color: var(--soft); font-weight: 400; }
+section h2 span, .group span:not(.avatar) { color: var(--soft); font-weight: 400; }
 .card { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 7px; text-align: start; white-space: normal; padding: 10px 11px; background: var(--card); border-color: transparent; box-shadow: 0 1px 2px rgb(0 0 0 / .14); cursor: grab; -webkit-user-select: none; user-select: none; }
 .card:hover:not(:disabled) { background: var(--card); border-color: var(--soft); }
 .card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -140,6 +141,20 @@ section h2 span, .group span { color: var(--soft); font-weight: 400; }
 .meta .prio + .avatar { margin: 0; }
 .meta b + .avatar { margin-inline-start: auto; }
 .empty { color: var(--soft); padding: 6px; }
+
+.grouped { display: block; padding-top: 0; --tracks: repeat(var(--columns), minmax(200px, 340px)); --row: calc(var(--columns) * 210px - 10px); }
+.grouped .lane { display: block; }
+.grouped .lane, .heads { min-width: var(--row); }
+.heads, .grouped .cells { display: grid; grid-template-columns: var(--tracks); gap: 10px; }
+.heads { position: sticky; top: 0; z-index: 1; }
+.heads h2 { background: var(--bg); box-shadow: 10px 0 var(--bg); display: flex; align-items: center; gap: 8px; padding: 19px 13px 8px; }
+.heads h2 span, .lane-head span:not(.avatar) { color: var(--soft); font-weight: 400; }
+.grouped section { max-width: none; min-height: 44px; height: auto; }
+.lane-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lane .lane-head { position: sticky; inset-inline-start: 0; width: max-content; max-width: 100%; padding-top: 10px; }
+.lane-head > button:first-child { border: 0; background: none; justify-content: flex-start; gap: 8px; padding-inline: 5px; color: var(--ink); font-weight: 650; white-space: normal; text-align: start; }
+.group .lane-head { padding-inline-start: 11px; }
+.lane-head svg.shut { transform: rotate(-90deg); }
 
 .list { overflow: auto; container-type: inline-size; }
 table { width: 100%; border-collapse: collapse; }
@@ -177,6 +192,12 @@ aside > * { flex: none; }
 dl { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 7px 8px; align-items: center; }
 dt { color: var(--soft); }
 dd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 26px; }
+.up { white-space: normal; text-align: start; padding: 0; }
+.subtasks { display: grid; gap: 4px; }
+.subtasks h2 { margin-bottom: 4px; }
+.subtasks h2 span { font-weight: 400; }
+.subtasks button { justify-content: flex-start; gap: 8px; text-align: start; white-space: normal; padding: 6px 8px; }
+.subtasks .pill { margin-inline-start: auto; flex: none; max-width: 40%; }
 .flow { display: grid; gap: 11px; padding: 14px; background: var(--raise); border-radius: 10px; }
 .now { display: flex; gap: 6px; color: var(--soft); overflow-wrap: anywhere; }
 .now svg { margin-top: 2px; }
@@ -215,6 +236,8 @@ textarea { resize: vertical; line-height: 1.5; padding: 8px 11px; }
   .tools::after { content: ""; flex-basis: 100%; order: 8; margin-top: -8px; }
   section { flex: 0 0 82%; scroll-snap-align: center; }
   .board:not(.dragging) { scroll-snap-type: x mandatory; }
+  .grouped { --tracks: repeat(var(--columns), minmax(0, 1fr)); --row: calc(var(--columns) * (82% + 10px) - 10px); }
+  #group-by { order: 10; flex: 0 1 auto; width: 0; min-width: 126px; }
   thead { display: none; }
   table, tbody { display: block; }
   .group, .group th { display: block; }

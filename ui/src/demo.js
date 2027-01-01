@@ -48,8 +48,11 @@ const issues = [
   c("MOB-30", "Haptic feedback on completed tasks", "Task", "Low", 2, "You", "Polish", ["ios"], 11),
   c("MOB-25", "Dark theme for widgets", "Feature", "Medium", 3, "Mark Osei", "Polish", ["android"], 18),
   c("MOB-22", "Sign in with a passkey", "Feature", "High", 4, "Daniel Reyes", "Sign-in", [], 40),
+  c("APP-146", "Date picker in the filter bar", "Sub-task", "Medium", 2, "You", "Add a date filter to the invoice list", [], 5),
+  c("APP-147", "Filter invoices by date in the API", "Sub-task", "Medium", 4, "Daniel Reyes", "Add a date filter to the invoice list", [], 8),
   c("APP-115", "Import members from a CSV file", "Story", "Medium", 4, "Emma Lind", "Onboarding", [], 52),
 ];
+for (const i of issues) i.parentKey = issues.find((p) => p.summary === i.parent)?.key ?? null;
 let current = issues.find((i) => i.key === "APP-131").branch;
 let dirty = 2;
 let agentBranch = false;
@@ -110,10 +113,12 @@ export async function demo(op, args) {
     case "selectBoard":
       board = boards.find((b) => b.tracker === args.tracker && b.id === args.id);
       return null;
+    case "groupBy":
+      return null;
     case "load":
       return { columns, issues: issues.filter((i) => i.key.startsWith(`${board.project}-`)).map((i) => ({ ...i })), sprint: board.sprint, usesSprints: true, truncated: false, current };
     case "issue":
-      return { issue: { ...issue }, start: { branch: issue.branch, base: "origin/main", branchNote, agentBranch, current, gitError: null, prompt: prompt(issue), agent: "Claude Code", terminal: false, opens: started.has(issue.key) ? "agent" : null, unused: null } };
+      return { issue: { ...issue, subtasks: issues.filter((i) => i.parentKey === issue.key) }, start: { branch: issue.branch, base: "origin/main", branchNote, agentBranch, current, gitError: null, prompt: prompt(issue), agent: "Claude Code", terminal: false, opens: started.has(issue.key) ? "agent" : null, unused: null } };
     case "move": {
       const id = args.statuses[0];
       if (board.tracker === "jira" && id === "4" && issue.statusId === "1") throw new Error("The Jira workflow doesn't allow moving this card to that column.");

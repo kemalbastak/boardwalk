@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { call, inIde, mode, onChanged, wait } from "./api.js";
 import { createDrag } from "./drag.js";
+import LaneHead from "./LaneHead.vue";
 import { Avatar, Icon, Md, Priority, TypeIcon, level } from "./parts.js";
 import { createSignIn } from "./signin.js";
 import { overlay, remaining, remember } from "./sync.js";
@@ -55,7 +56,14 @@ function sortBy(by) {
   sort.down = sort.by === by ? !sort.down : false;
   sort.by = by;
 }
+const group = ref(""); // "" | parent | assignee
+function groupBy(by) {
+  group.value = by;
+  call("groupBy", { by }).catch((e) => fail(e.message));
+}
 const folded = reactive({});
+const foldKey = (g) => `${group.value}:${g.id ?? g.name}`;
+const fold = (g) => (folded[foldKey(g)] = !folded[foldKey(g)]);
 const query = ref("");
 const saving = ref("");
 const held = new Map(); // moves that a lagging reload must not undo
@@ -109,6 +117,7 @@ function adopt(s) {
   apps.value = s.trackers;
   me.value = s.me;
   board.value = s.board;
+  group.value = s.group || "";
   appId.value = s.board?.tracker || s.trackers.find((t) => t.connected)?.id || s.trackers[0].id;
   signIn.value = Boolean(s.rejected);
   if (app.value.connected && !signIn.value) closeForm();
@@ -321,6 +330,30 @@ const groups = computed(() => {
   const rows = shown.sort(compare[sort.by]);
   return [{ name: "", cards: sort.down ? rows.reverse() : rows }];
 });
+const ownerOf = {
+  parent: (i) => ({ id: i.parentKey || i.parent || "", name: i.parent || i.parentKey || "No parent", key: i.parentKey }),
+  assignee: (i) => ({ id: i.assigneeId || "", name: i.assignee || "Unassigned", person: i.assignee }),
+};
+function split(cards) {
+  const all = new Map();
+  for (const i of data.issues) {
+    const owner = ownerOf[group.value](i);
+    if (!all.has(owner.id)) all.set(owner.id, { ...owner, cards: [], done: 0, total: 0 });
+    const lane = all.get(owner.id);
+    lane.total++;
+    if (i.category === "done") lane.done++;
+  }
+  for (const i of cards) all.get(ownerOf[group.value](i).id).cards.push(i);
+  const order = team.value.map((p) => p.id);
+  const rank = ({ id }) => (id ? (group.value === "assignee" ? order.indexOf(id) : 0) : Infinity);
+  return [...all.values()].filter((lane) => lane.cards.length).sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
+}
+const rows = computed(() => {
+  if (!group.value) return [{ id: "", columns: columns.value }];
+  const lanes = split(columns.value.flatMap((c) => c.cards));
+  return lanes.map((lane) => ({ ...lane, columns: data.columns.map((c) => ({ ...c, cards: lane.cards.filter((i) => c.statuses.includes(i.statusId)) })) }));
+});
+const listed = computed(() => (group.value ? split(groups.value.flatMap((g) => g.cards)) : groups.value));
 const columnOf = (i) => data.columns.findIndex((c) => c.statuses.includes(i.statusId));
 const checkedOut = (i) => Boolean(data.current) && new RegExp(`(^|[^A-Za-z0-9])${i.key}($|[^0-9])`, "i").test(data.current);
 const hidden = computed(() => {
@@ -329,6 +362,12 @@ const hidden = computed(() => {
 });
 
 const find = (key) => data.issues.find((i) => i.key === key);
+// The task app may list fewer than the board shows: Jira leaves out the cards of an epic.
+const subtasks = computed(() => {
+  const known = open.value?.issue.subtasks || [];
+  const more = data.issues.filter((i) => i.parentKey === openKey.value && !known.some((s) => s.key === i.key));
+  return [...known.map((s) => find(s.key) || s), ...more];
+});
 const statusOf = ({ statusId, status, category }) => ({ statusId, status, category });
 function patch(key, moved) {
   if (!moved) return;
@@ -361,7 +400,8 @@ function settle(own) {
 
 const { drag, grab, endsDrag } = createDrag((key, lane) => move(key, columns.value[lane]));
 async function move(key, column) {
-  const card = find(key);
+  // A subtask or parent can be open without being on the board.
+  const card = find(key) || (open.value?.issue.key === key && open.value.issue);
   if (!card || column.statuses.includes(card.statusId) || changing.value) return;
   if (!column.statuses.length) return fail(`No status is mapped to the “${column.name}” column.`);
   const before = statusOf(card);
@@ -434,7 +474,7 @@ function close() {
   const key = openKey.value;
   openKey.value = "";
   open.value = null;
-  nextTick(() => document.getElementById(`card-${key}`)?.focus());
+  nextTick(() => (document.getElementById(`card-${key}`) || root.value)?.focus());
 }
 async function start(withChanges = false) {
   if (changing.value) return;
@@ -599,6 +639,11 @@ def stripe_webhook(request):
             <button :aria-pressed="layout === 'board'" @click="setLayout('board')"><Icon name="board" />Board</button>
             <button :aria-pressed="layout === 'list'" @click="setLayout('list')"><Icon name="list" />List</button>
           </div>
+          <select id="group-by" aria-label="Group cards" :value="group" @change="groupBy($event.target.value)">
+            <option value="">No grouping</option>
+            <option value="parent">By parent</option>
+            <option value="assignee">By assignee</option>
+          </select>
           <label class="search"><Icon name="search" /><input id="search" v-model="query" type="search" aria-label="Search cards" placeholder="Search cards" /></label>
           <div class="team" role="group" aria-label="Filter by assignee">
             <button v-for="p in team" :key="p.id" :aria-pressed="people.includes(p.id)" :aria-label="`Show ${p.name || 'unassigned'}`" @click="toggle(p.id)"><Avatar :name="p.name" /></button>
@@ -619,23 +664,31 @@ def stripe_webhook(request):
         <p v-else-if="data.usesSprints && !data.sprint" class="center">This board has no active sprint.</p>
         <p v-else-if="!data.issues.length" class="center">There are no cards on this board.</p>
 
-        <div v-else-if="layout === 'board'" class="board" :class="{ dragging: drag.key }">
-          <section
-            v-for="(c, i) in columns" :key="c.name" :class="{ over: drag.over === i }" :aria-label="c.name"
-          >
-            <h2><i class="dot" :class="kind(c)"></i>{{ c.name }}<span>{{ c.cards.length }}</span></h2>
-            <button
-              v-for="k in c.cards" :id="`card-${k.key}`" :key="k.key" class="card"
-              :class="{ on: k.key === openKey, wait: k.key === saving || k.key === drag.key, quiet: k.category === 'done' }"
-              @click="endsDrag($event) || show(k.key)" @pointerdown="grab($event, k.key)"
-            >
-              <span v-if="k.parent" class="parent">{{ k.parent }}</span>
-              <span class="sum">{{ k.summary }}</span>
-              <span v-if="checkedOut(k)" class="here"><Icon name="branch" />On this branch</span>
-              <span class="meta"><TypeIcon :type="k.type" /><b>{{ k.key }}</b><Priority :value="k.priority" /><Avatar :name="k.assignee" /></span>
-            </button>
-            <p v-if="!c.cards.length" class="empty">No cards</p>
-          </section>
+        <div v-else-if="layout === 'board'" class="board" :class="{ dragging: drag.key, grouped: group }" :style="{ '--columns': columns.length }">
+          <div v-if="group" class="heads">
+            <h2 v-for="c in columns" :key="c.name"><i class="dot" :class="kind(c)"></i>{{ c.name }}<span>{{ c.cards.length }}</span></h2>
+          </div>
+          <div v-for="row in rows" :key="row.id" class="lane">
+            <LaneHead v-if="group" :lane="row" :people="group === 'assignee'" :shut="folded[foldKey(row)]" @toggle="fold(row)" @show="show" />
+            <div v-if="!group || !folded[foldKey(row)]" class="cells" :data-row="row.id">
+              <section
+                v-for="(c, i) in row.columns" :key="c.name" :class="{ over: drag.over === i && drag.row === row.id }" :aria-label="group ? `${row.name}: ${c.name}` : c.name"
+              >
+                <h2 v-if="!group"><i class="dot" :class="kind(c)"></i>{{ c.name }}<span>{{ c.cards.length }}</span></h2>
+                <button
+                  v-for="k in c.cards" :id="`card-${k.key}`" :key="k.key" class="card"
+                  :class="{ on: k.key === openKey, wait: k.key === saving || k.key === drag.key, quiet: k.category === 'done' }"
+                  @click="endsDrag($event) || show(k.key)" @pointerdown="grab($event, k.key)"
+                >
+                  <span v-if="k.parent && group !== 'parent'" class="parent">{{ k.parent }}</span>
+                  <span class="sum">{{ k.summary }}</span>
+                  <span v-if="checkedOut(k)" class="here"><Icon name="branch" />On this branch</span>
+                  <span class="meta"><TypeIcon :type="k.type" /><b>{{ k.key }}</b><Priority :value="k.priority" /><Avatar :name="k.assignee" /></span>
+                </button>
+                <p v-if="!group && !c.cards.length" class="empty">No cards</p>
+              </section>
+            </div>
+          </div>
         </div>
 
         <div v-else class="list">
@@ -647,19 +700,20 @@ def stripe_webhook(request):
                 </th>
               </tr>
             </thead>
-            <tbody v-for="g in groups" :key="g.name || 'all'">
+            <tbody v-for="g in listed" :key="foldKey(g)">
               <tr v-if="g.name" class="group">
                 <th colspan="6" scope="rowgroup">
-                  <button :aria-expanded="!folded[g.name]" @click="folded[g.name] = !folded[g.name]"><Icon name="down" :class="{ shut: folded[g.name] }" /><i class="dot" :class="kind(g)"></i>{{ g.name }}<span>{{ g.cards.length }}</span></button>
+                  <LaneHead v-if="group" :lane="g" :people="group === 'assignee'" :shut="folded[foldKey(g)]" @toggle="fold(g)" @show="show" />
+                  <button v-else :aria-expanded="!folded[foldKey(g)]" @click="fold(g)"><Icon name="down" :class="{ shut: folded[foldKey(g)] }" /><i class="dot" :class="kind(g)"></i>{{ g.name }}<span>{{ g.cards.length }}</span></button>
                 </th>
               </tr>
-              <template v-if="!g.name || !folded[g.name]">
+              <template v-if="!g.name || !folded[foldKey(g)]">
                 <tr v-for="k in g.cards" :key="k.key" class="item" :class="{ on: k.key === openKey, wait: k.key === saving }" @click="show(k.key)">
                   <td class="key"><TypeIcon :type="k.type" />{{ k.key }}</td>
                   <td class="summary">
                     <button :id="`card-${k.key}`" @click.stop="show(k.key)">{{ k.summary }}</button>
                     <span v-if="checkedOut(k)" class="here"><Icon name="branch" />On this branch</span>
-                    <span v-if="k.parent" class="parent">{{ k.parent }}</span>
+                    <span v-if="k.parent && group !== 'parent'" class="parent">{{ k.parent }}</span>
                   </td>
                   <td class="status" @click.stop>
                     <select :id="`status-${k.key}`" class="pill" :class="k.category" :aria-label="`Status of ${k.key}`" :disabled="changing" :value="columnOf(k)" @change="move(k.key, data.columns[+$event.target.value])">
@@ -690,12 +744,13 @@ def stripe_webhook(request):
               <dt>Status</dt>
               <dd>
                 <select id="move-to" class="pill" :class="open.issue.category" aria-label="Status" :disabled="changing" :value="columnOf(open.issue)" @change="move(openKey, data.columns[+$event.target.value])">
+                  <option v-if="columnOf(open.issue) < 0" :value="-1" disabled>{{ open.issue.status }}</option>
                   <option v-for="(c, i) in data.columns" :key="c.name" :value="i">{{ c.name }}</option>
                 </select>
               </dd>
               <dt>Assignee</dt><dd><Avatar :name="open.issue.assignee" />{{ open.issue.assignee || "Unassigned" }}</dd>
               <dt>Priority</dt><dd><Priority :value="open.issue.priority" />{{ open.issue.priority || "None" }}</dd>
-              <template v-if="open.issue.parent"><dt>Parent</dt><dd>{{ open.issue.parent }}</dd></template>
+              <template v-if="open.issue.parent"><dt>Parent</dt><dd><button v-if="open.issue.parentKey" class="link up" :title="`Open ${open.issue.parentKey}`" @click="show(open.issue.parentKey)">{{ open.issue.parent }}</button><template v-else>{{ open.issue.parent }}</template></dd></template>
               <template v-if="open.issue.labels?.length"><dt>Labels</dt><dd><span v-for="l in open.issue.labels" :key="l" class="tag">{{ l }}</span></dd></template>
             </dl>
 
@@ -743,6 +798,11 @@ def stripe_webhook(request):
                   <Icon name="agent" />{{ starting ? "Starting…" : `${open.start.opens ? "Start again" : "Start"} with ${open.start.agent || "the agent"}` }}
                 </button>
               </template>
+            </div>
+
+            <div v-if="subtasks.length" class="subtasks">
+              <h2>Subtasks <span class="muted">{{ subtasks.filter((s) => s.category === "done").length }} of {{ subtasks.length }} done</span></h2>
+              <button v-for="s in subtasks" :key="s.key" :aria-label="`${s.key} ${s.summary}, ${s.status}`" @click="show(s.key)"><TypeIcon :type="s.type" /><span class="sum">{{ s.summary }}</span><span class="pill" :class="s.category">{{ s.status }}</span></button>
             </div>
 
             <div class="body">

@@ -48,11 +48,13 @@ One button on a card, "Start with Claude Code":
 - Two views: **Board** (drag and drop) and **List** (grouped by status, sortable, status can be changed in the row).
 - An icon in OpenIDEA's right tool window bar opens a compact side panel. From there, a button opens the full board in an editor tab. Changes in one show up in the other.
 - Filters: search and assignee avatars.
+- Cards can be grouped by parent or assignee, in both views. Dragging never changes the parent or the assignee.
+- An opened card lists its subtasks and links to its parent.
 - An "On this branch" badge marks the card whose branch is checked out.
 - A side panel shows the card's details, the start flow, the description, acceptance criteria and comments.
 - It follows the IDE's light or dark theme.
 - The icons and styling are original, not those of any task app.
-- Not in this version: writing comments, creating cards, swimlanes.
+- Not in this version: writing comments, creating cards, charts.
 
 ## Technical
 

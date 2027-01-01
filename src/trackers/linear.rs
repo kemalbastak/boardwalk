@@ -44,9 +44,10 @@ pub const TEAM: &str = "query Team($id: String!) { team(id: $id) { activeCycle {
     states(first: 100) { nodes { id name type position } } } }";
 pub const CARDS: &str = "query Cards($filter: IssueFilter, $after: String) { issues(first: 50, after: $after, filter: $filter) { \
     pageInfo { hasNextPage endCursor } nodes { identifier title priority priorityLabel updatedAt \
-    state { id name type } assignee { id displayName } parent { title } project { name } labels(first: 5) { nodes { name } } } } }";
+    state { id name type } assignee { id displayName } parent { identifier title } project { name } labels(first: 5) { nodes { name } } } } }";
 pub const CARD: &str = "query Card($id: String!) { issue(id: $id) { identifier title url description priority priorityLabel updatedAt \
-    state { id name type } assignee { id displayName } parent { title } project { name } labels(first: 20) { nodes { name } } \
+    state { id name type } assignee { id displayName } parent { identifier title } project { name } labels(first: 20) { nodes { name } } \
+    children(first: 50) { nodes { identifier title state { id name type } } } \
     comments(first: 20) { nodes { body createdAt user { displayName } } } } }";
 pub const STATES: &str = "query States($id: String!) { issue(id: $id) { team { states(first: 100) { nodes { id name type position } } } } }";
 pub const MOVE: &str = "mutation Move($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }";
@@ -144,6 +145,7 @@ impl Tracker for Linear {
         // Linear has no such field: the criteria are part of the description.
         issue["acceptance"] = "".into();
         issue["comments"] = comments.into();
+        issue["subtasks"] = array(&raw["children"]["nodes"]).iter().map(card).collect();
         Ok(issue)
     }
 
@@ -189,6 +191,7 @@ fn card(raw: &Value) -> Value {
         "statusId": raw["state"]["id"], "status": raw["state"]["name"], "category": category(&raw["state"]["type"]),
         "assignee": raw["assignee"]["displayName"], "assigneeId": raw["assignee"]["id"], "updated": raw["updatedAt"], "labels": labels,
         "parent": if raw["parent"].is_null() { &raw["project"]["name"] } else { &raw["parent"]["title"] },
+        "parentKey": raw["parent"]["identifier"],
     })
 }
 

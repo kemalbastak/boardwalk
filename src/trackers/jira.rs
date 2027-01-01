@@ -176,6 +176,7 @@ impl Tracker for Jira {
         issue["description"] = adf::to_markdown(&fields["description"]).into();
         issue["acceptance"] = acceptance.into();
         issue["comments"] = comments.into();
+        issue["subtasks"] = subtasks(fields);
         Ok(issue)
     }
 
@@ -296,8 +297,18 @@ pub(super) fn card(raw: &Value) -> Value {
         "key": raw["key"], "summary": f["summary"], "type": f["issuetype"]["name"], "priority": f["priority"]["name"],
         "statusId": f["status"]["id"], "status": f["status"]["name"], "category": f["status"]["statusCategory"]["key"],
         "updated": f["updated"], "labels": f["labels"], "parent": f["parent"]["fields"]["summary"],
+        "parentKey": f["parent"]["key"],
         "assignee": f["assignee"]["displayName"], "assigneeId": f["assignee"]["accountId"],
     })
+}
+
+/// Jira lists sub-tasks only, not the cards of an epic.
+pub(super) fn subtasks(fields: &Value) -> Value {
+    array(&fields["subtasks"])
+        .iter()
+        .filter(|raw| raw["key"].is_string())
+        .map(card)
+        .collect()
 }
 
 fn reason(body: &Value) -> Option<String> {

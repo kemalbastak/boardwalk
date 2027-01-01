@@ -877,6 +877,91 @@ it.each([
   expect(wrapper.find(".ghost").exists()).toBe(false);
 });
 
+const family = {
+  ...load, columns: threeColumns.columns,
+  issues: [
+    card("APP-1", "Story", { parent: "Epic", parentKey: "APP-9" }),
+    card("APP-2", "First part", { parent: "Story", parentKey: "APP-1", assignee: "Ada", assigneeId: "a" }),
+    card("APP-3", "Second part", { parent: "Story", parentKey: "APP-1", ...statuses[3], assignee: "Test User", assigneeId: "u1" }),
+    card("APP-4", "Same name", { parent: "Story", parentKey: "APP-8" }),
+    card("APP-5", "Loose", {}),
+  ],
+};
+const groupBy = async (wrapper, by) => {
+  await wrapper.find("#group-by").setValue(by);
+  await flushPromises();
+};
+const heads = (wrapper) => wrapper.findAll(".lane-head").map((h) => h.text().replace(/\s+/g, " "));
+
+it("groups the board and the list", async () => {
+  const { wrapper, sent } = await openApp({ init, load: family, groupBy: null });
+  expect(heads(wrapper)).toEqual([]);
+  await groupBy(wrapper, "parent");
+  const parents = ["Epic0 of 1 doneAPP-9", "Story1 of 2 doneAPP-1", "Story0 of 1 doneAPP-8", "No parent0 of 1 done"];
+  expect(heads(wrapper)).toEqual(parents);
+  expect(columnOf(wrapper, "APP-3")).toBe("Story: Done");
+
+  await click(wrapper, "List");
+  expect(heads(wrapper)).toEqual(parents);
+  await groupBy(wrapper, "assignee");
+  expect(heads(wrapper).map((h) => h.replace(/\d.*/, ""))).toEqual([expect.stringContaining("Test User"), expect.stringContaining("Ada"), expect.stringContaining("Unassigned")]);
+  expect(sent("groupBy")).toEqual([{ by: "parent" }, { by: "assignee" }]);
+});
+
+it("a group folds, and a filter keeps its progress", async () => {
+  const { wrapper } = await openApp({ init: { ...init, group: "parent" }, load: family });
+  await wrapper.find("#search").setValue("second part");
+  expect(heads(wrapper)).toEqual(["Story1 of 2 doneAPP-1"]);
+  await wrapper.find(".lane-head button").trigger("click");
+  expect(wrapper.find("#card-APP-3").exists()).toBe(false);
+  expect(wrapper.find(".lane-head button").attributes("aria-expanded")).toBe("false");
+});
+
+it("a card changes its column only inside its own group", async () => {
+  const { wrapper, sent } = await openApp({ init: { ...init, group: "assignee" }, load: family, move: statuses[3] });
+  carry(wrapper, "APP-2", "Test User: Done");
+  await flushPromises();
+  expect(wrapper.find("section.over").exists()).toBe(false);
+  await drop(wrapper, "APP-2", "Test User: Done");
+  expect(sent("move")).toEqual([]);
+
+  const release = carry(wrapper, "APP-2", "Ada: Done");
+  await flushPromises();
+  expect(wrapper.findAll("section.over").map((s) => s.attributes("aria-label"))).toEqual(["Ada: Done"]);
+  release();
+  await flushPromises();
+  expect(sent("move")).toEqual([{ key: "APP-2", statuses: threeColumns.columns[2].statuses }]);
+  expect(columnOf(wrapper, "APP-2")).toBe("Ada: Done");
+});
+
+it("shows subtasks from the task app and the board, and opens them", async () => {
+  const away = card("APP-7", "Not on the board", statuses[3]);
+  const issue = ({ key }) => {
+    if (key === "APP-1") return details({ parent: "Epic", parentKey: "APP-9", subtasks: [card("APP-2", "Old title"), away] });
+    return details({ ...away, parent: "Story", parentKey: "APP-1", statusId: "99", status: "Blocked", category: "new" });
+  };
+  const { wrapper, sent } = await openApp({ init, load: family, issue, move: statuses[3] });
+  await openCard(wrapper);
+  const shown = () => wrapper.findAll(".subtasks button").map((b) => b.attributes("aria-label"));
+  expect(shown()).toEqual(["APP-2 First part, To Do", `APP-7 Not on the board, ${statuses[3].status}`, `APP-3 Second part, ${statuses[3].status}`]);
+  expect(wrapper.find(".subtasks h2").text()).toBe("Subtasks 2 of 3 done");
+
+  await wrapper.findAll(".subtasks button")[1].trigger("click");
+  await flushPromises();
+  expect(wrapper.find("aside h1").text()).toBe("Not on the board");
+  expect(wrapper.find(".subtasks").exists()).toBe(false);
+  const status = wrapper.find("#move-to");
+  expect(shownStatus(status)).toBe("Blocked");
+  await status.setValue("2");
+  await flushPromises();
+  expect(sent("move")).toEqual([{ key: "APP-7", statuses: threeColumns.columns[2].statuses }]);
+  expect(shownStatus(wrapper.find("#move-to"))).toBe("Done");
+
+  await wrapper.find("aside .up").trigger("click");
+  await flushPromises();
+  expect(sent("issue").map(({ key }) => key)).toEqual(["APP-1", "APP-7", "APP-1"]);
+});
+
 it("a refused move keeps what a reload brought meanwhile", async () => {
   const reload = Promise.withResolvers();
   const move = Promise.withResolvers();

@@ -1,6 +1,6 @@
 # Boardwalk (OpenIDEA plugin)
 
-Shows your board from Jira Cloud or Linear in OpenIDEA, as a board or as a sortable list. Filter by assignee or search, change status from either view, and see which card's branch you are on. For Jira you sign in through your browser or use an API token. For Linear you use an API key. One button on a card, in order:
+Shows your board from Jira Cloud or Linear in OpenIDEA, as a board or as a sortable list. Filter by assignee or search, change status from either view, group the cards by parent or assignee, and see which card's branch you are on. For Jira you sign in through your browser or use an API token. For Linear you use an API key. One button on a card, in order:
 
 1. Creates a branch for the card (or switches to it if it exists).
 2. Moves the card to "In Progress", or to the started status you name in the settings.
@@ -10,7 +10,7 @@ Shows your board from Jira Cloud or Linear in OpenIDEA, as a board or as a sorta
 
 You need OpenIDEA 0.1.63 or later.
 
-With the package file, `boardwalk-1.0.0.oiplugin`, from the Releases page of this repository, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
+With the package file, `boardwalk-1.1.0.oiplugin`, from the Releases page of this repository, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
 
 To build it yourself instead, install Rust through rustup and run this in the project folder:
 
@@ -85,6 +85,14 @@ After a start, the card has a button to get back to it:
 
 "Start again" on the card makes a new task or terminal.
 
+## Groups and subtasks
+
+The drop-down next to "Board" and "List" groups the cards by parent (a story, an epic or a Linear project) or by assignee. Each group can be folded and shows how many of its cards on the board are done. The choice is remembered per project.
+
+In a grouped board, dragging changes a card's column only. Dropping it in another group does nothing, so a drag never changes a parent or an assignee.
+
+An opened card lists its subtasks with their status. Click one to open it, or click the parent to go back up. For an epic, the list holds only the cards that are on your board.
+
 ## Behaviour
 
 - If the branch can't be created, neither the task app nor the agent is touched.
@@ -115,7 +123,7 @@ After a start, the card has a button to get back to it:
 
 - `src/`: Rust. `cargo test` runs against a mock IDE, a mock Jira and a mock Linear.
 - `ui/`: Vue. `cd ui && npm install && npm run dev` prints a local address that shows it in a browser with sample data. `npm test` runs the UI tests and `npm run build` writes to `web/`.
-- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/boardwalk-1.0.0.oiplugin`.
+- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/boardwalk-1.1.0.oiplugin`.
 
 ## Adding a task app
 
@@ -131,10 +139,10 @@ The board, list, connection form, branch and agent flow need no change. Trello a
 
 ## Limits
 
-Jira Cloud and Linear, one account of each. Each project uses one board. No writing comments, creating cards or swimlanes. The browser sign-in is for Jira only. Linear uses an API key. Signed in through the browser, loading and moving cards depend on Atlassian's MCP service. Jira API tokens "with scopes" don't work. A start in the terminal works with Claude Code only, not on Windows, and takes prompts of up to 4096 bytes.
+Jira Cloud and Linear, one account of each. Each project uses one board. No writing comments or creating cards. A Linear card lists up to 50 subtasks. The browser sign-in is for Jira only. Linear uses an API key. Signed in through the browser, loading and moving cards depend on Atlassian's MCP service. Jira API tokens "with scopes" don't work. A start in the terminal works with Claude Code only, not on Windows, and takes prompts of up to 4096 bytes.
 
 A board shows up to 1,000 cards and says when some are left out. On a Jira board with sprints, an API token loads up to 1,000 per active sprint, and a browser sign-in up to 1,000 in total. With an API token, Jira card lists use the new `/rest/software/1.0` addresses.
 
-Dragging a card, the "Copy link" button, the "Open agent task" button, the start in a terminal and Boardwalk's settings page haven't been tried in a running OpenIDEA.
+Dragging a card, the "Copy link" button, the "Open agent task" button, the start in a terminal and Boardwalk's settings page haven't been tried in a running OpenIDEA. Subtasks haven't been tried with a real Jira or Linear account. If Atlassian's service leaves them out after a browser sign-in, a card lists only the subtasks that are on your board.
 
 Not affiliated with Atlassian or Linear.

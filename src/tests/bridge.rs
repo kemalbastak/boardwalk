@@ -373,6 +373,41 @@ fn copies_the_link_of_a_card() {
 }
 
 #[test]
+fn each_project_keeps_its_own_grouping() {
+    let h = two_projects();
+    let group = |root| {
+        h.set_project_root(Some(root));
+        call(&h, "init", json!({}))["data"]["group"].clone()
+    };
+    assert_eq!(group("/a"), Value::Null);
+    assert_eq!(call(&h, "groupBy", json!({ "by": "parent" })), json!({ "id": 1, "data": null }));
+    assert_eq!(call(&h, "groupBy", json!({ "by": "label" }))["error"], "Boardwalk can't group by that.");
+    assert_eq!((group("/b"), group("/a")), (Value::Null, json!("parent")));
+}
+
+#[test]
+fn jira_cards_know_their_parent_and_subtasks() {
+    let (h, _) = setup("new", "");
+    h.on_fetch(|_| {
+        let mut card = issue("new");
+        card["fields"]["parent"] = json!({ "key": "APP-1", "fields": { "summary": "Accounts" } });
+        let status = json!({ "id": "4", "name": "Done", "statusCategory": { "key": "done" } });
+        card["fields"]["subtasks"] = json!([
+            { "key": "APP-8", "fields": { "summary": "Write the mail", "status": status, "issuetype": { "name": "Sub-task" } } },
+            { "fields": { "summary": "No key" } },
+        ]);
+        ok(card)
+    });
+    let shown = &call(&h, "issue", json!({ "key": "APP-7" }))["data"]["issue"];
+    assert_eq!((&shown["parent"], &shown["parentKey"]), (&json!("Accounts"), &json!("APP-1")));
+    let subtasks = shown["subtasks"].as_array().unwrap();
+    assert_eq!(subtasks.len(), 1);
+    for (field, value) in [("key", "APP-8"), ("summary", "Write the mail"), ("type", "Sub-task"), ("status", "Done"), ("category", "done")] {
+        assert_eq!(subtasks[0][field], value);
+    }
+}
+
+#[test]
 fn only_known_calls_are_answered() {
     let h = both_apps();
     assert_eq!(call(&h, "nope", json!({}))["error"], "not found: nope");

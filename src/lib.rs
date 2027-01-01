@@ -142,6 +142,11 @@ fn board_key(ctx: &Invocation) -> String {
     format!("board:{root}")
 }
 
+/// How each project groups its board: "parent", "assignee" or "".
+fn group_key(ctx: &Invocation) -> String {
+    board_key(ctx).replacen("board:", "group:", 1)
+}
+
 /// `{ tracker, id, name }`
 fn chosen(ctx: &Invocation) -> Result<Option<Value>, Error> {
     Ok(host::storage::get(&board_key(ctx))?.and_then(|b| serde_json::from_str(&b).ok()))
@@ -231,7 +236,7 @@ fn answer(
         "init" => {
             let apps: Vec<Value> = trackers::ALL.iter().map(trackers::Spec::describe).collect();
             let board = chosen(ctx)?;
-            let mut state = json!({ "trackers": apps, "board": board, "me": null, "rejected": false });
+            let mut state = json!({ "trackers": apps, "board": board, "me": null, "rejected": false, "group": host::storage::get(&group_key(ctx))? });
             if let Some(spec) = board.and_then(|b| trackers::find(b["tracker"].as_str()?).ok()).filter(|spec| spec.connected()) {
                 match spec.client("")?.me() {
                     Ok(me) => state["me"] = me,
@@ -255,6 +260,10 @@ fn answer(
             host::storage::set(&board_key(ctx), &json!({ "tracker": spec.id, "id": id, "name": text("name") }).to_string())?;
             Ok(Value::Null)
         }
+        "groupBy" => match text("by").as_str() {
+            by @ ("" | "parent" | "assignee") => host::storage::set(&group_key(ctx), by).map(|()| Value::Null),
+            _ => Err("Boardwalk can't group by that.".into()),
+        },
         "load" => {
             let board = chosen(ctx)?.ok_or("Choose a board first.")?;
             let mut cards = client(ctx)?.board(board["id"].as_str().unwrap_or(""))?;
