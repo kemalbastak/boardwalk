@@ -46,7 +46,7 @@ No AI is involved. Both come from templates, and you can edit both on the card b
   - A template longer than 20,000 characters is cut there, and the prompt says so.
   - To add your own placeholders, turn on "Show placeholders" under Settings > Plugins > Boardwalk and add a row to the table "Your placeholders". A row with the Name `tests` and the Text "Run the tests before you finish" fills every `{tests}` in the template. "Show placeholders" only shows or hides the list of built-in placeholders and your table: hidden rows still fill the prompt.
     - A row named `key`, `url` or `app` replaces that value in the template, not in the card block. `card` can't be replaced.
-    - A name has 1 to 32 characters (A–Z, a–z, 0–9, - and _), and capital letters matter. If two rows have the same name, the first one counts.
+    - A name has 1 to 32 characters (A–Z, a–z, 0–9, - and _), and capital letters matter. Braces and spaces that you type around it in the table are dropped. If two rows have the same name, the first one counts.
     - An empty text removes the placeholder. Placeholders inside a text aren't filled, and a `{name}` that is neither built in nor in your table stays as typed.
     - The limits are 2,000 characters per text, the first 50 usable rows and 20,000 characters added to one prompt. No text is cut: a row over a limit isn't used, and a placeholder over the last limit stays as typed.
     - Rows fill "Prompt template" only, not the introduction, the note, card text or what you type on the board.
