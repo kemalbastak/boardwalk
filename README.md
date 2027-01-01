@@ -22,7 +22,7 @@ openidea-plugin link
 
 Then, in OpenIDEA:
 
-1. Settings > Plugins > Boardwalk > Review Permissions: grant Git, agents and the network permissions for the way you connect. Sign in with Jira needs `auth.atlassian.com` and `mcp.atlassian.com`, a Jira API token needs `*.atlassian.net`, and Linear needs `api.linear.app`. Two more permissions are only for extra features, and OpenIDEA rates both as high risk. You can also allow them later under Settings > Plugins > Boardwalk > Permissions.
+1. Settings > Plugins > Boardwalk > Review Permissions: grant Git, agents and the network permissions for the way you connect. That button is gone once you have confirmed the plugin. From then on, change any permission under "Permissions" on the same page. Sign in with Jira needs `auth.atlassian.com` and `mcp.atlassian.com`, a Jira API token needs `*.atlassian.net`, and Linear needs `api.linear.app`. Two more permissions are only for extra features, and OpenIDEA rates both as high risk, so you can leave them off until you need them.
    - `ide.commands`: the "Open agent task" button on a card. OpenIDEA describes this permission as running any IDE action; Boardwalk runs only `agents.openTask`. Without it, open the task yourself in the Agents window.
    - `process:claude`: runs Claude Code in a terminal tab when "Start in" is "Terminal". Without it, starting in the Agents window works as before.
 2. Click the Boardwalk icon in the right tool window bar to open the side panel. For the full board in an editor tab, use the panel's "Open full board" button or Find Action > "Boardwalk: Open Board".
@@ -134,5 +134,7 @@ The board, list, connection form, branch and agent flow need no change. Trello a
 Jira Cloud and Linear, one account of each. Each project uses one board. No writing comments, creating cards or swimlanes. The browser sign-in is for Jira only. Linear uses an API key. Signed in through the browser, loading and moving cards depend on Atlassian's MCP service. Jira API tokens "with scopes" don't work. A start in the terminal works with Claude Code only, not on Windows, and takes prompts of up to 4096 bytes.
 
 A board shows up to 1,000 cards and says when some are left out. On a Jira board with sprints, an API token loads up to 1,000 per active sprint, and a browser sign-in up to 1,000 in total. With an API token, Jira card lists use the new `/rest/software/1.0` addresses.
+
+The "Open agent task" button, the start in a terminal and Boardwalk's settings page haven't been tried in a running OpenIDEA.
 
 Not affiliated with Atlassian or Linear.
