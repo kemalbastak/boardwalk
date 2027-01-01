@@ -489,7 +489,7 @@ fn open(spec: &'static Spec, browser: &'static Browser, now: Instant) -> Result<
     let port = port_of(&redirect).ok_or_else(|| port_taken(spec))?;
     let found = discover(spec, service)?;
     let client_id = register(spec, service, &found.register, &redirect)?;
-    let (state, verifier) = (random()?, random()?);
+    let (state, verifier) = (crate::random()?, crate::random()?);
     let query = [
         ("response_type", "code"),
         ("client_id", &client_id),
@@ -677,14 +677,6 @@ fn challenge(verifier: &str) -> String {
     BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
-/// 256 bits nobody can guess, as 43 URL-safe characters. There is no weaker source to fall back on.
-fn random() -> Result<String, Error> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes)
-        .map_err(|e| format!("Sign-in needs random numbers, and none are available: {e}."))?;
-    Ok(BASE64_URL_SAFE_NO_PAD.encode(bytes))
-}
-
 /// The code in the query the browser came back with, if it answers the attempt that sent `state`.
 /// The error is the service's own error name, or empty if there is none that can be shown.
 fn code(query: &str, state: &str) -> Result<String, String> {
@@ -747,7 +739,7 @@ mod tests {
             challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
-        let values = [random().unwrap(), random().unwrap()];
+        let values = [crate::random().unwrap(), crate::random().unwrap()];
         for value in &values {
             let safe = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
             assert!(value.len() == 43 && value.bytes().all(safe), "{value}");

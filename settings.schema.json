@@ -36,6 +36,17 @@
       "default": "claude"
     },
     "agentId": { "type": "string", "title": "Agent id", "description": "The id of the agent in OpenIDEA.", "when": { "key": "agentProvider", "equals": "other" }, "default": "" },
+    "startIn": {
+      "type": "string",
+      "title": "Start in",
+      "description": "Agents window: the task is filled in and waits until you send it. Terminal: Claude Code starts working at once in a terminal tab, under your own Claude Code permission mode. Terminal works with Claude Code only, not on Windows, and takes prompts of up to 4096 bytes. It needs the permission process:claude.",
+      "enum": ["agents", "terminal"],
+      "enumOptions": [
+        { "value": "agents", "label": "Agents window" },
+        { "value": "terminal", "label": "Terminal" }
+      ],
+      "default": "agents"
+    },
     "promptIntro": { "type": "string", "title": "Prompt introduction", "description": "Working instructions placed before the card's content. If empty, the built-in text is used. Not used with your own prompt template.", "default": "" },
     "promptTemplate": { "type": "string", "multiline": true, "title": "Prompt template", "description": "Your own text for the agent. If empty, the built-in prompt is used. {key}, {url} and {app} are replaced with the card's key, its link and the task app's name, {card} with its title, description and acceptance criteria. Without {card}, the card goes at the end. The plugin always adds the sentence that your CLAUDE.md and project rules take precedence, and always puts card text in a marked block with a warning.", "default": "" },
     "extraInstructions": { "type": "string", "title": "Note added to every prompt", "default": "" }

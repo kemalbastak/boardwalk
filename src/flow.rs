@@ -1,9 +1,10 @@
-//! The start flow: branch → card status → agent task.
+//! The start flow: branch → card status → agent task or terminal.
 
 use openidea_plugin::{Error, NewTask, Project, host};
 use serde_json::{Value, json};
 
 use crate::started::{self, Place, Started};
+use crate::terminal;
 use crate::trackers::{Move, Tracker, move_card};
 
 pub struct Options {
@@ -16,6 +17,8 @@ pub struct Options {
     pub extra: String,
     pub intro: String,
     pub template: String,
+    /// Start runs Claude Code in a terminal instead of preparing an agent task.
+    pub terminal: bool,
 }
 
 fn git(project: &Project, args: &[&str]) -> Result<String, Error> {
@@ -122,6 +125,44 @@ fn starting_point(project: &Project, typed: &str, setting: &str) -> Result<Strin
         return Err("The starting branch isn't valid.".into());
     }
     Ok(base)
+}
+
+/// Claude Code reads the file behind `@path` into the conversation, and takes `/name` as the user's permission to run that
+/// skill, both without asking. A space after the sign keeps text written by others plain text.
+fn without_prompt_syntax(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut before = None;
+    for c in text.chars() {
+        plain.push(c);
+        if c == '@' && !before.is_some_and(|b: char| b.is_ascii_alphanumeric()) {
+            plain.push(' ');
+        }
+        before = Some(c);
+    }
+    // Wider than whitespace: invisible characters separate words too.
+    let boundary = |c: char| !c.is_ascii_graphic() && !c.is_alphanumeric();
+    let mut out = String::with_capacity(plain.len());
+    for run in plain.split_inclusive(char::is_whitespace) {
+        let colon = run.rfind(':');
+        let mut at = 0;
+        for word in run.split_inclusive(boundary) {
+            let rest = word.trim_start_matches('/');
+            let slashes = word.len() - rest.len();
+            let name = rest
+                .trim_end_matches(boundary)
+                .trim_end_matches(|c: char| c.is_ascii_punctuation());
+            // A path has more slashes; a skill's name with a path in it also has a colon.
+            let skill = !name.is_empty() && !name.contains('/')
+                || colon.is_some_and(|colon| colon >= at + slashes);
+            out.push_str(&word[..slashes]);
+            if slashes > 0 && skill {
+                out.push(' ');
+            }
+            out.push_str(rest);
+            at += word.len();
+        }
+    }
+    out
 }
 
 /// Breaks every spelling of `</card` in text written by others, so it can't end the block early.
@@ -234,6 +275,16 @@ fn fill(template: &str, values: &[(&str, &str)], card: &str) -> String {
 }
 
 pub fn prompt(issue: &Value, app: &str, opt: &Options) -> String {
+    let plain: Value;
+    let issue = if opt.terminal {
+        plain = ["key", "url", "summary", "description", "acceptance"]
+            .into_iter()
+            .map(|k| (k, without_prompt_syntax(issue[k].as_str().unwrap_or(""))))
+            .collect();
+        &plain
+    } else {
+        issue
+    };
     let raw = |k: &str| issue[k].as_str().unwrap_or("");
     let key = attribute(raw("key"));
     let card = card_block(issue, app);
@@ -294,6 +345,7 @@ pub fn preview(project: Option<&Project>, issue: &Value, app: &str, opt: &Option
         "gitError": match current { None => Some("No project is open.".to_owned()), Some(Err(e)) => Some(e.to_string()), _ => None },
         "prompt": prompt(issue, app, opt),
         "agent": opt.agent,
+        "terminal": opt.terminal,
     })
 }
 
@@ -366,6 +418,8 @@ pub struct Request {
     pub prompt: String,
     /// The agent, not the plugin, creates the branch using its own rules.
     pub agent_branch: bool,
+    /// The board showed a start in a terminal.
+    pub terminal: bool,
 }
 
 /// If the branch can't be created, nothing changes. If a later step fails, the other is still tried and the result is reported.
@@ -374,9 +428,18 @@ pub fn start(project: &Project, tracker: &dyn Tracker, issue: &Value, req: &Requ
     if req.prompt.trim().is_empty() {
         return Err("The prompt is empty.".into());
     }
+    // The two are built and sent differently, so what the user read has to be what starts.
+    if req.terminal != opt.terminal {
+        return Err("“Start in” changed in the settings after you opened this card. Close the card, open it again and check the start area.".into());
+    }
     if opt.provider.is_empty() {
         return Err("Fill in “Agent id” in the settings, or choose another “Agent”.".into());
     }
+    let ready = if opt.terminal {
+        Some(terminal::prepare(project, opt, &req.prompt)?)
+    } else {
+        None
+    };
     let mut steps = Vec::new();
     if req.agent_branch {
         steps.push(step("branch", "skip", "The agent will create the branch using its own rules."));
@@ -401,14 +464,28 @@ pub fn start(project: &Project, tracker: &dyn Tracker, issue: &Value, req: &Requ
         });
     }
     task.report(2, Some(3), Some("Card status done"));
-    let new = NewTask { provider: opt.provider.clone(), prompt: req.prompt.clone(), fork: None };
+    let created = match ready {
+        Some(ready) => terminal::open(ready, &place.key)
+            .map(|(key, title)| {
+                let text = format!("Claude Code is working in the terminal “{title}”.");
+                (Started::Terminal(key), text)
+            })
+            .map_err(|e| {
+                format!("Couldn't open the terminal: {e}. Check the terminal tabs before you start again.")
+            }),
+        None => {
+            let new = NewTask { provider: opt.provider.clone(), prompt: req.prompt.clone(), fork: None };
+            host::start_agent_task(&new)
+                .map(|id| {
+                    let text = "The task is ready. Review it in the Agents window and send it yourself.";
+                    (Started::Agent(id), text.to_owned())
+                })
+                .map_err(|e| format!("Couldn't create the agent task: {e}"))
+        }
+    };
     let mut opens = None;
-    steps.push(match host::start_agent_task(&new) {
-        Ok(id) => {
-            let mut text =
-                "The task is ready. Review it in the Agents window and send it yourself."
-                    .to_owned();
-            let created = Started::Agent(id);
+    steps.push(match created {
+        Ok((created, mut text)) => {
             match started::remember(place, &created) {
                 Ok(()) => opens = Some(created.kind()),
                 Err(e) => text.push_str(&format!(
@@ -417,7 +494,7 @@ pub fn start(project: &Project, tracker: &dyn Tracker, issue: &Value, req: &Requ
             }
             step("agent", "done", text)
         }
-        Err(e) => step("agent", "fail", format!("Couldn't create the agent task: {e}")),
+        Err(why) => step("agent", "fail", why),
     });
     Ok(json!({ "steps": steps, "moved": moved, "current": git(project, &["branch", "--show-current"]).unwrap_or_default(), "opens": opens }))
 }

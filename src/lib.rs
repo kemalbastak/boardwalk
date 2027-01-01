@@ -2,10 +2,13 @@
 
 mod flow;
 mod started;
+mod terminal;
 #[cfg(test)]
 mod tests;
 mod trackers;
 
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views, WebTab};
 use openidea_plugin::{Error, Invocation, Plugin, Project, host, register_plugin};
 use serde_json::{Value, json};
@@ -89,6 +92,13 @@ fn setting(key: &str) -> String {
     host::setting(key).and_then(|raw| serde_json::from_str::<String>(&raw).ok()).unwrap_or_default()
 }
 
+/// 256 bits nobody can guess, as 43 URL-safe characters. There is no weaker source to fall back on.
+pub(crate) fn random() -> Result<String, Error> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("No random numbers are available: {e}."))?;
+    Ok(BASE64_URL_SAFE_NO_PAD.encode(bytes))
+}
+
 /// The agent's id in OpenIDEA; blank if “Other” is chosen and no id is typed.
 fn provider(choice: &str, typed: &str) -> String {
     match choice.trim() {
@@ -120,6 +130,7 @@ fn options() -> flow::Options {
         extra: setting("extraInstructions"),
         intro: setting("promptIntro"),
         template: setting("promptTemplate"),
+        terminal: setting("startIn") == "terminal",
     }
 }
 
@@ -277,7 +288,7 @@ fn answer(
             let agent_branch = args["agentBranch"] == true;
             // Remember the choice for the next cards.
             host::storage::set("agentBranch", if agent_branch { "true" } else { "false" })?;
-            let req = flow::Request { branch: text("branch"), base: text("base"), carry: args["carry"] == true, prompt: text("prompt"), agent_branch };
+            let req = flow::Request { branch: text("branch"), base: text("base"), carry: args["carry"] == true, prompt: text("prompt"), agent_branch, terminal: args["terminal"] == true };
             flow::start(&project, tracker.as_ref(), &issue, &req, &options(), task, &place)
         }
         "open" => {

@@ -11,6 +11,7 @@ use crate::{Main, flow};
 mod bridge;
 mod start;
 mod started;
+mod terminal;
 
 fn call(h: &MockHost, op: &str, args: Value) -> Value {
     call_on(&mut Main::default(), h, op, args)

@@ -199,6 +199,7 @@ fn a_start_that_isnt_remembered_says_so() {
         carry: false,
         prompt: "do it".into(),
         agent_branch: true,
+        terminal: false,
     };
     let place = Place {
         root: "/repo".into(),
