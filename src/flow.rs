@@ -10,6 +10,8 @@ pub struct Options {
     pub base: String,
     pub status: String,
     pub provider: String,
+    /// The agent's name on the board.
+    pub agent: String,
     pub extra: String,
     pub intro: String,
     pub template: String,
@@ -290,7 +292,7 @@ pub fn preview(project: Option<&Project>, issue: &Value, app: &str, opt: &Option
         "current": current.as_ref().and_then(|c| c.as_ref().ok()),
         "gitError": match current { None => Some("No project is open.".to_owned()), Some(Err(e)) => Some(e.to_string()), _ => None },
         "prompt": prompt(issue, app, opt),
-        "provider": opt.provider,
+        "agent": opt.agent,
     })
 }
 
@@ -370,6 +372,9 @@ pub fn start(project: &Project, tracker: &dyn Tracker, issue: &Value, req: &Requ
     let key = issue["key"].as_str().ok_or("Couldn't read the card.")?;
     if req.prompt.trim().is_empty() {
         return Err("The prompt is empty.".into());
+    }
+    if opt.provider.is_empty() {
+        return Err("Fill in “Agent id” in the settings, or choose another “Agent”.".into());
     }
     let mut steps = Vec::new();
     if req.agent_branch {

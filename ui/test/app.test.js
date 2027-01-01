@@ -330,7 +330,7 @@ it("only https links in card text are links", async () => {
     init, load,
     issue: {
       issue: { ...card("BW-1", "Write the first test"), description, acceptance: "", comments: [] },
-      start: { branch: "BW-1", base: "origin/main", branchNote: "", agentBranch: false, current: "main", gitError: null, prompt: "Work", provider: "claude" },
+      start: { branch: "BW-1", base: "origin/main", branchNote: "", agentBranch: false, current: "main", gitError: null, prompt: "Work", agent: "Claude Code" },
     },
   });
   await wrapper.find("#card-BW-1").trigger("click");
@@ -383,7 +383,7 @@ const threeColumns = {
 const branchNote = "Create the branch by my rule.\n\n";
 const details = (issue = {}, start = {}) => ({
   issue: { ...card("APP-1", "First card"), description: "", acceptance: "", comments: [], ...issue },
-  start: { branch: "APP-1-first-card", base: "origin/main", branchNote, agentBranch: false, current: "main", gitError: null, prompt: "Work on APP-1.", provider: "claude", ...start },
+  start: { branch: "APP-1-first-card", base: "origin/main", branchNote, agentBranch: false, current: "main", gitError: null, prompt: "Work on APP-1.", agent: "Claude Code", ...start },
 });
 const started = {
   steps: [{ name: "branch", state: "done", text: "Created it." }, { name: "status", state: "done", text: "Moved it." }, { name: "agent", state: "done", text: "Task is ready." }],
@@ -424,6 +424,19 @@ it("start sends what is on screen", async () => {
 
   expect(sent("start")).toEqual([{ key: "APP-1", branch: "my-branch", base: "develop", agentBranch: false, prompt: "My own words.", carry: false }]);
   expect(wrapper.findAll(".steps li").map((s) => s.text())).toEqual(["Created it.", "Moved it.", "Task is ready."]);
+});
+
+it.each([
+  ["Gemini CLI", "Gemini CLI", "Gemini CLI"],
+  ["", "the agent", "The agent"],
+])("the agent's name comes from the plugin: %j", async (agent, name, atStart) => {
+  const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, { agent }) });
+  await openCard(wrapper);
+  expect(named(wrapper, `Start with ${name}`)).toBeDefined();
+  expect(labelled(wrapper, `Prompt for ${name}`)).toBeDefined();
+
+  await click(wrapper, "Use my branch rule");
+  expect(wrapper.text()).toContain(`${atStart} names and creates the branch`);
 });
 
 describe("a login refused while the board is open", () => {

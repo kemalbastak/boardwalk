@@ -158,6 +158,7 @@ fn options(intro: &str) -> flow::Options {
         base: String::new(),
         status: String::new(),
         provider: "claude".into(),
+        agent: "Claude Code".into(),
         extra: String::new(),
         intro: intro.into(),
         template: String::new(),
@@ -734,4 +735,98 @@ fn template_setting_is_described() {
         intro.ends_with("Not used with your own prompt template."),
         "{intro}"
     );
+}
+
+const AGENTS: [(&str, &str); 22] = [
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("claude-acp", "Claude Code (ACP)"),
+    ("codex-acp", "Codex (ACP)"),
+    ("deepseek-harness", "DeepSeek Harness"),
+    ("gemini", "Gemini CLI"),
+    ("copilot", "GitHub Copilot"),
+    ("cursor", "Cursor"),
+    ("opencode", "OpenCode"),
+    ("qwen", "Qwen Code"),
+    ("qoder", "Qoder"),
+    ("qodercn", "Qoder CN"),
+    ("codebuddy", "CodeBuddy Code"),
+    ("kimi", "Kimi CLI"),
+    ("goose", "Goose"),
+    ("auggie", "Auggie"),
+    ("kiro", "Kiro"),
+    ("vibe", "Mistral Vibe"),
+    ("omp", "OMP"),
+    ("hermes", "Hermes Agent"),
+    ("antigravity-acp", "Google Antigravity"),
+    ("jcode", "Jcode"),
+];
+
+#[test]
+fn agents_match_openidea() {
+    let schema: Value = serde_json::from_str(include_str!("../../settings.schema.json")).unwrap();
+    let agent = &schema["properties"]["agentProvider"];
+    let listed = || AGENTS.iter().chain(&[("other", "Other")]);
+    let ids: Vec<_> = listed().map(|(id, _)| *id).collect();
+    let options: Vec<_> = listed()
+        .map(|(id, label)| json!({ "value": id, "label": label }))
+        .collect();
+    assert_eq!(agent["enum"], json!(ids));
+    assert_eq!(agent["enumOptions"], json!(options));
+    assert_eq!(agent["default"], "claude");
+    let typed = &schema["properties"]["agentId"];
+    assert_eq!(
+        (&typed["type"], &typed["default"], &typed["when"]),
+        (
+            &json!("string"),
+            &json!(""),
+            &json!({ "key": "agentProvider", "equals": "other" })
+        )
+    );
+}
+
+fn shown_agent(h: &MockHost) -> Value {
+    call(h, "issue", json!({ "key": "APP-7" }))["data"]["start"]["agent"].clone()
+}
+
+#[test]
+fn names_come_from_the_settings() {
+    let (h, _) = setup("new", "");
+    let check = |id: &str, name: &str| {
+        assert_eq!(shown_agent(&h), name, "{id}");
+        assert_eq!(states(&start(&h, json!({})))[2], "done", "{id}");
+        assert_eq!(h.agent_tasks().last().unwrap().provider, id);
+    };
+    check("claude", "Claude Code");
+    set_text(&h, "agentProvider", " ");
+    check("claude", "Claude Code");
+    for (id, name) in AGENTS {
+        set_text(&h, "agentProvider", id);
+        check(id, name);
+    }
+    set_text(&h, "agentProvider", "other");
+    set_text(&h, "agentId", " my-agent ");
+    check("my-agent", "my-agent");
+    set_text(&h, "agentId", "codex");
+    check("codex", "Codex");
+}
+
+#[test]
+fn a_blank_agent_id_stops_before_any_change() {
+    let (h, git) = setup("new", "");
+    set_text(&h, "agentProvider", "other");
+    for id in ["", "  "] {
+        set_text(&h, "agentId", id);
+        assert_eq!(shown_agent(&h), "");
+        assert_eq!(
+            start(&h, json!({}))["error"],
+            format!(
+                "Fill in “{}” in the settings, or choose another “{}”.",
+                setting_title("agentId"),
+                setting_title("agentProvider")
+            )
+        );
+    }
+    assert!(!git.borrow().iter().any(|l| l.starts_with("switch")));
+    assert_eq!((posts(&h), h.agent_tasks().len()), (0, 0));
 }

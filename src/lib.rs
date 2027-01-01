@@ -15,6 +15,7 @@ use trackers::{Move, Tracker, move_card};
 const TAB: &str = "board";
 const TAB_KEY: &str = "main";
 const PANEL: &str = "panel";
+const SCHEMA: &str = include_str!("../settings.schema.json");
 
 #[derive(Default)]
 pub struct Main {
@@ -86,13 +87,34 @@ fn setting(key: &str) -> String {
     host::setting(key).and_then(|raw| serde_json::from_str::<String>(&raw).ok()).unwrap_or_default()
 }
 
+/// The agent's id in OpenIDEA; blank if “Other” is chosen and no id is typed.
+fn provider(choice: &str, typed: &str) -> String {
+    match choice.trim() {
+        "" => "claude".into(),
+        "other" => typed.trim().into(),
+        id => id.into(),
+    }
+}
+
+/// The name the settings show for `id`; an id they don't list is its own name.
+fn agent_name(id: &str) -> String {
+    let schema: Value = serde_json::from_str(SCHEMA).unwrap_or_default();
+    let listed = schema["properties"]["agentProvider"]["enumOptions"].as_array();
+    listed
+        .and_then(|all| all.iter().find(|o| o["value"] == id && id != "other"))
+        .and_then(|o| o["label"].as_str())
+        .unwrap_or(id)
+        .to_owned()
+}
+
 fn options() -> flow::Options {
-    let provider = setting("agentProvider");
+    let provider = provider(&setting("agentProvider"), &setting("agentId"));
     flow::Options {
         branch_format: setting("branchFormat"),
         base: setting("baseBranch"),
         status: setting("inProgressStatus"),
-        provider: if provider.trim().is_empty() { "claude".into() } else { provider.trim().into() },
+        agent: agent_name(&provider),
+        provider,
         extra: setting("extraInstructions"),
         intro: setting("promptIntro"),
         template: setting("promptTemplate"),

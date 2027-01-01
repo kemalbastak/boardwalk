@@ -472,7 +472,6 @@ const when = (at) => {
   if (mins > -60) return rtf.format(Math.min(mins, 0), "minute");
   return mins > -1440 ? rtf.format(Math.round(mins / 60), "hour") : rtf.format(Math.round(mins / 1440), "day");
 };
-const agent = (id) => ({ claude: "Claude Code", codex: "Codex" })[id] || id;
 onChanged((event) => {
   if (!demo.value) receive(event);
 });
@@ -694,13 +693,13 @@ def stripe_webhook(request):
                   <label>Start from <input id="base" v-model="base" class="mono" spellcheck="false" :placeholder="open.start.base || 'No main branch found, enter one'" :disabled="starting" @input="keep" /></label>
                 </template>
                 <template v-else>
-                  <p class="muted">{{ agent(open.start.provider) }} names and creates the branch from the rule in your CLAUDE.md.</p>
+                  <p class="muted">{{ open.start.agent || "The agent" }} names and creates the branch from the rule in your CLAUDE.md.</p>
                   <label>Branch instructions
                     <textarea id="note" v-model="note" class="mono" rows="4" :disabled="starting" @input="keep"></textarea></label>
                 </template>
                 <p v-if="open.start.gitError" class="error">{{ open.start.gitError }}</p>
                 <p v-else class="now"><Icon name="branch" /><span>Now on <span class="mono">{{ open.start.current || "detached HEAD" }}</span></span></p>
-                <label>Prompt for {{ agent(open.start.provider) }}
+                <label>Prompt for {{ open.start.agent || "the agent" }}
                   <textarea id="prompt" v-model="text" class="mono" rows="9" :disabled="starting" @input="keep"></textarea></label>
                 <button v-if="edited" class="link reset" @click="reset">Reset to template</button>
                 <div v-if="carry" class="ask" role="alert">
@@ -708,7 +707,7 @@ def stripe_webhook(request):
                   <div class="row"><button class="primary" :disabled="changing" @click="start(true)">Move and start</button><button @click="carry = null">Cancel</button></div>
                 </div>
                 <button v-else class="primary go" :disabled="changing || !text.trim() || (!byAgent && (!!open.start.gitError || !branch.trim()))" @click="start()">
-                  <Icon name="agent" />{{ starting ? "Starting…" : `Start with ${agent(open.start.provider)}` }}
+                  <Icon name="agent" />{{ starting ? "Starting…" : `Start with ${open.start.agent || "the agent"}` }}
                 </button>
               </template>
             </div>
