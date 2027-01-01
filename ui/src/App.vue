@@ -474,6 +474,15 @@ async function startAgain() {
 }
 const openTask = () => run(() => call("openTask", { key: openKey.value }));
 const openInApp = () => run(() => ask("open", { key: openKey.value }));
+const copied = ref("");
+let copiedFor;
+const copyLink = () => run(async () => {
+  const { key, url } = open.value.issue;
+  await call("copyLink", { url });
+  copied.value = key;
+  clearTimeout(copiedFor);
+  copiedFor = setTimeout(() => (copied.value = ""), 2000);
+});
 
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "short" });
 const when = (at) => {
@@ -673,6 +682,7 @@ def stripe_webhook(request):
             <div class="top">
               <TypeIcon :type="open.issue.type" /><b>{{ openKey }}</b>
               <button v-if="!demo" class="square" :aria-label="`Open in ${tracker}`" :title="`Open in ${tracker}`" @click="openInApp"><Icon name="open" /></button>
+              <button v-if="!demo" class="square" :aria-label="copied === openKey ? 'Link copied' : 'Copy link'" :title="copied === openKey ? 'Link copied' : 'Copy link'" @click="copyLink"><Icon :name="copied === openKey ? 'check' : 'link'" /></button>
               <button class="square close" aria-label="Close" @click="close"><Icon name="close" /></button>
             </div>
             <h1>{{ open.issue.summary }}</h1>

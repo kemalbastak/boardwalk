@@ -354,6 +354,25 @@ fn details_and_prompt_show_the_same_text() {
 }
 
 #[test]
+fn copies_the_link_of_a_card() {
+    let link = json!({ "url": "https://acme.atlassian.net/browse/APP-7" });
+    let (h, _) = setup("new", "");
+    assert_eq!(
+        call(&h, "copyLink", link.clone())["error"],
+        "Boardwalk isn't allowed to copy. Allow clipboard under Settings > Plugins > Boardwalk > Permissions."
+    );
+    let mut caps = start::GRANTED.to_vec();
+    caps.push("clipboard");
+    let h = h.with_capabilities(&caps);
+    for no_link in [json!({}), json!({ "url": "APP-7" })] {
+        assert_eq!(call(&h, "copyLink", no_link)["error"], "This card has no link.");
+    }
+    assert_eq!(h.clipboard(), None);
+    assert_eq!(call(&h, "copyLink", link), json!({ "id": 1, "data": null }));
+    assert_eq!(h.clipboard().as_deref(), Some("https://acme.atlassian.net/browse/APP-7"));
+}
+
+#[test]
 fn only_known_calls_are_answered() {
     let h = both_apps();
     assert_eq!(call(&h, "nope", json!({}))["error"], "not found: nope");

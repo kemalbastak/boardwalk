@@ -1,6 +1,6 @@
 id = "kemalbastak.boardwalk"
 name = "Boardwalk"
-version = "0.1.1"
+version = "0.1.2"
 description = "Shows your Jira Cloud or Linear board in OpenIDEA. From a card, one button creates a branch, moves the card to In Progress and prepares a coding agent task with the description and acceptance criteria."
 authors = ["Kemal"]
 license = "MIT"
@@ -15,10 +15,12 @@ required = ["project.read", "storage", "secrets"]
 # process:git: a branch per card. agents: prepare an unsent agent task.
 # net: grant only the hosts for the way you connect.
 # net:auth.atlassian.com: "Sign in with Jira". net:mcp.atlassian.com: cards when signed in that way.
+# clipboard: copy a card's link.
 # ide.commands: open the agent task from its card. process:claude: “Start in” set to Terminal.
-optional = ["net:*.atlassian.net", "net:api.linear.app", "net:auth.atlassian.com", "net:mcp.atlassian.com", "process:git", "agents", "ide.commands", "process:claude"]
+optional = ["net:*.atlassian.net", "net:api.linear.app", "net:auth.atlassian.com", "net:mcp.atlassian.com", "process:git", "agents", "clipboard", "ide.commands", "process:claude"]
 
 [capabilities.reasons]
+"clipboard" = "Copies a card's link when you press “Copy link”. Boardwalk never reads the clipboard."
 "ide.commands" = "Opens the agent task you started from a card. Boardwalk runs only this one action (agents.openTask). Without it, open the task yourself in the Agents window."
 "process:claude" = "Runs Claude Code in a terminal tab when you set “Start in” to Terminal. Without it, starting in the Agents window works as before."
 

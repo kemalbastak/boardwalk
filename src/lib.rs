@@ -298,6 +298,16 @@ fn answer(
             let url = issue["url"].as_str().filter(|u| u.starts_with("https://")).ok_or("This card has no link.")?;
             host::open_url(url).map(|()| Value::Null)
         }
+        "copyLink" => {
+            let url = text("url");
+            if !url.starts_with("https://") {
+                return Err("This card has no link.".into());
+            }
+            host::copy_to_clipboard(&url).map(|()| Value::Null).map_err(|e| match e {
+                Error::Denied(_) => "Boardwalk isn't allowed to copy. Allow clipboard under Settings > Plugins > Boardwalk > Permissions.".into(),
+                e => e,
+            })
+        }
         "openTask" => {
             let key = key()?;
             let place = place(ctx, key).map_err(|_| started::NOTHING)?;

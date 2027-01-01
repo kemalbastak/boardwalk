@@ -543,6 +543,24 @@ it.each([
   expect(named(wrapper, name).element.disabled).toBe(true);
 });
 
+it("copies the card's link and says so", async () => {
+  const url = "https://acme.atlassian.net/browse/APP-1";
+  const replies = { init, load: threeColumns, issue: details({ url }), copyLink: null };
+  const { wrapper, sent } = await openApp(replies);
+  await openCard(wrapper);
+  fakeTime();
+  await click(wrapper, "Copy link");
+  expect(sent("copyLink")).toEqual([{ url }]);
+  expect(named(wrapper, "Link copied")).toBeTruthy();
+  vi.advanceTimersByTime(2000);
+  await flushPromises();
+
+  replies.copyLink = new Error("Boardwalk isn't allowed to copy.");
+  await click(wrapper, "Copy link");
+  expect(alert(wrapper).text()).toContain("Boardwalk isn't allowed to copy.");
+  expect(named(wrapper, "Link copied")).toBeUndefined();
+});
+
 it("a task that can't be opened says why", async () => {
   const refusal = "Boardwalk isn't allowed to open the task. Allow ide.commands under Settings > Plugins > Boardwalk > Permissions, or open the task in the Agents window.";
   const { wrapper } = await openApp({ init, load: threeColumns, issue: details({}, { opens: "agent" }), openTask: new Error(refusal) });

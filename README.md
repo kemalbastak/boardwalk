@@ -10,7 +10,7 @@ Shows your board from Jira Cloud or Linear in OpenIDEA, as a board or as a sorta
 
 You need OpenIDEA 0.1.63 or later.
 
-With the package file, `boardwalk-0.1.1.oiplugin`, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
+With the package file, `boardwalk-0.1.2.oiplugin`, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
 
 To build it yourself instead, install Rust through rustup and run this in the project folder:
 
@@ -22,7 +22,7 @@ openidea-plugin link
 
 Then, in OpenIDEA:
 
-1. Settings > Plugins > Boardwalk > Review Permissions: grant Git, agents and the network permissions for the way you connect. That button is gone once you have confirmed the plugin. From then on, change any permission under "Permissions" on the same page. Sign in with Jira needs `auth.atlassian.com` and `mcp.atlassian.com`, a Jira API token needs `*.atlassian.net`, and Linear needs `api.linear.app`. Two more permissions are only for extra features, and OpenIDEA rates both as high risk, so you can leave them off until you need them.
+1. Settings > Plugins > Boardwalk > Review Permissions: grant Git, agents and the network permissions for the way you connect. That button is gone once you have confirmed the plugin. From then on, change any permission under "Permissions" on the same page. Sign in with Jira needs `auth.atlassian.com` and `mcp.atlassian.com`, a Jira API token needs `*.atlassian.net`, and Linear needs `api.linear.app`. Grant `clipboard` if you want to copy a card's link with "Copy link". Two more permissions are only for extra features, and OpenIDEA rates both as high risk, so you can leave them off until you need them.
    - `ide.commands`: the "Open agent task" button on a card. OpenIDEA describes this permission as running any IDE action; Boardwalk runs only `agents.openTask`. Without it, open the task yourself in the Agents window.
    - `process:claude`: runs Claude Code in a terminal tab when "Start in" is "Terminal". Without it, starting in the Agents window works as before.
 2. Click the Boardwalk icon in the right tool window bar to open the side panel. For the full board in an editor tab, use the panel's "Open full board" button or Find Action > "Boardwalk: Open Board".
@@ -115,7 +115,7 @@ After a start, the card has a button to get back to it:
 
 - `src/`: Rust. `cargo test` runs against a mock IDE, a mock Jira and a mock Linear.
 - `ui/`: Vue. `cd ui && npm install && npm run dev` prints a local address that shows it in a browser with sample data. `npm test` runs the UI tests and `npm run build` writes to `web/`.
-- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/boardwalk-0.1.1.oiplugin`.
+- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/boardwalk-0.1.2.oiplugin`.
 
 ## Adding a task app
 
