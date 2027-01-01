@@ -16,7 +16,8 @@
 //!   `comments: [{ author, at, text }]`, newest first, and `subtasks: [card]`, where only
 //!   `key, summary, type, statusId, status, category` are sure to be filled.
 //! - move: [`Move`]; an unknown target status has the `status_id` "", then the card isn't moved to a column.
-//! - board: `columns: [{ name, statuses: [statusId] }], issues: [card], sprint, usesSprints, truncated`.
+//! - board: `columns: [{ name, statuses: [statusId] }], issues: [card], sprint, usesSprints, truncated`,
+//!   and `subtasksProblem`, a text, if some subtasks may be missing.
 
 mod adf;
 mod html;

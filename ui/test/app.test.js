@@ -908,6 +908,16 @@ it("groups the board and the list", async () => {
   expect(sent("groupBy")).toEqual([{ by: "parent" }, { by: "assignee" }]);
 });
 
+it("my subtasks stay in the group of a parent that isn't mine", async () => {
+  const mine = { assignee: "Test User", assigneeId: "u1", parent: "Theirs", parentKey: "APP-1" };
+  const issues = [card("APP-1", "Theirs", { assignee: "Ada", assigneeId: "a" }), card("APP-2", "My part", mine)];
+  const { wrapper } = await openApp({ init: { ...init, group: "parent" }, load: { ...family, issues, subtasksProblem: "Jira returned error 500." } });
+  await wrapper.find('[aria-label="Show Test User"]').trigger("click");
+  expect(heads(wrapper)).toEqual(["Theirs0 of 1 doneAPP-1"]);
+  expect(columnOf(wrapper, "APP-2")).toBe("Theirs: To Do");
+  expect(wrapper.find(".notice").text()).toBe("Some subtasks may be missing: Jira returned error 500.");
+});
+
 it("a group folds, and a filter keeps its progress", async () => {
   const { wrapper } = await openApp({ init: { ...init, group: "parent" }, load: family });
   await wrapper.find("#search").setValue("second part");

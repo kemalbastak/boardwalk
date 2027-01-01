@@ -10,7 +10,7 @@ Shows your board from Jira Cloud or Linear in OpenIDEA, as a board or as a sorta
 
 You need OpenIDEA 0.1.63 or later.
 
-With the package file, `boardwalk-1.1.0.oiplugin`, from the Releases page of this repository, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
+With the package file, `boardwalk-1.1.1.oiplugin`, from the Releases page of this repository, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
 
 To build it yourself instead, install Rust through rustup and run this in the project folder:
 
@@ -93,6 +93,8 @@ In a grouped board, dragging changes a card's column only. Dropping it in anothe
 
 An opened card lists its subtasks with their status. Click one to open it, or click the parent to go back up. For an epic, the list holds only the cards that are on your board.
 
+Jira leaves the subtasks of team-managed projects out of its sprints. Boardwalk asks for them separately and shows the subtasks of every card on your board, whoever the card or the subtask is assigned to. If that fails, the board still opens and says that subtasks may be missing.
+
 ## Behaviour
 
 - If the branch can't be created, neither the task app nor the agent is touched.
@@ -123,7 +125,7 @@ An opened card lists its subtasks with their status. Click one to open it, or cl
 
 - `src/`: Rust. `cargo test` runs against a mock IDE, a mock Jira and a mock Linear.
 - `ui/`: Vue. `cd ui && npm install && npm run dev` prints a local address that shows it in a browser with sample data. `npm test` runs the UI tests and `npm run build` writes to `web/`.
-- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/boardwalk-1.1.0.oiplugin`.
+- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/boardwalk-1.1.1.oiplugin`.
 
 ## Adding a task app
 

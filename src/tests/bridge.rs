@@ -270,6 +270,9 @@ fn jira_board_of(total: usize, r: &HttpRequest) -> Value {
     if r.url.ends_with("/sprint?state=active") {
         return json!({ "values": [{ "id": 9, "name": "Sprint 9" }] });
     }
+    if r.url.contains("/search/jql?") {
+        return json!({ "issues": [], "isLast": true });
+    }
     let from = r
         .url
         .split_once("nextPageToken=")
@@ -304,7 +307,7 @@ fn a_large_board_stops_at_1000_cards() {
     type Board = fn(usize, &HttpRequest) -> Value;
     let h = two_projects();
     for (root, board, most) in [
-        ("/a", jira_board_of as Board, 12),
+        ("/a", jira_board_of as Board, 17),
         ("/b", linear_board_of, 21),
     ] {
         h.set_project_root(Some(root));

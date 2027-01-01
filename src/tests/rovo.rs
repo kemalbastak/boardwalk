@@ -147,6 +147,17 @@ fn card(n: usize) -> Value {
     json!({ "key": format!("APP-{n}"), "fields": fields(n) })
 }
 
+const SUBTASKS: &str =
+    r#"parent in ("APP-7", "APP-8") AND issuetype in subTaskIssueTypes()"#;
+
+/// Assigned to somebody else than its parent, and not listed in the sprint.
+fn subtask() -> Value {
+    let mut card = card(70);
+    card["fields"]["parent"] = json!({ "key": "APP-7", "fields": { "summary": "Card 7" } });
+    card["fields"]["assignee"] = json!({ "displayName": "Bo", "accountId": "u2" });
+    card
+}
+
 fn configuration() -> Value {
     json!({ "columnConfig": { "columns": [
         { "name": "To do", "statuses": [{ "id": "1", "name": "To Do" }] },
@@ -184,12 +195,14 @@ fn healthy(tool: &str, inputs: &Value) -> Say {
             json!({ "values": [{ "id": 9, "name": "Sprint 9" }] })
         }
         "getJiraBoardIssueData" => {
+            let subtasks = inputs["jql"] == SUBTASKS;
+            let jql = if subtasks { SUBTASKS } else { "sprint in (9)" };
             assert_eq!(
                 inputs,
-                &json!({ "boardId": 5, "dataset": "board", "jql": "sprint in (9)", "maxResults": 100, "view": "full",
+                &json!({ "boardId": 5, "dataset": "board", "jql": jql, "maxResults": 100, "view": "full",
                     "fields": ["summary", "status", "assignee", "priority", "issuetype", "updated", "labels", "parent"] })
             );
-            json!({ "issues": [card(7), card(8)], "isLast": true })
+            json!({ "issues": if subtasks { [subtask(), card(8)] } else { [card(7), card(8)] }, "isLast": true })
         }
         "getJiraIssue" => {
             card_key(inputs);
@@ -411,7 +424,7 @@ fn sign_in_connects_without_typing() {
     );
     assert_eq!(
         ask("load", json!({}))["issues"].as_array().unwrap().len(),
-        2
+        3
     );
     let before = h.requests().len();
     let state = ask("init", json!({}));
@@ -484,6 +497,10 @@ fn rest(r: &HttpRequest) -> Fetched {
         p if p.contains("/sprint/9/issue") => {
             json!({ "issues": [card(7), card(8)], "isLast": true })
         }
+        p if p.starts_with("/rest/api/3/search/jql?") => {
+            assert!(p.ends_with("&jql=parent%20in%20%28%22APP-7%22%2C%20%22APP-8%22%29%20AND%20issuetype%20in%20subTaskIssueTypes%28%29"), "{p}");
+            json!({ "issues": [subtask(), card(8)], "isLast": true })
+        }
         p if p.starts_with("/rest/api/3/issue/APP-7") => {
             let mut card = card(7);
             card["names"] =
@@ -515,7 +532,13 @@ fn same_shapes_as_with_a_token() {
     assert!(call(&h, "connect", form)["error"].is_null());
     choose_board(&h);
     let by_token = (load(&h), details(&h));
-    assert_eq!(by_token.0["data"]["issues"].as_array().unwrap().len(), 2);
+    let cards = by_token.0["data"]["issues"].as_array().unwrap();
+    let keys: Vec<&Value> = cards.iter().map(|card| &card["key"]).collect();
+    assert_eq!(keys, ["APP-7", "APP-8", "APP-70"]);
+    assert_eq!(
+        (&cards[2]["parentKey"], &cards[2]["assigneeId"]),
+        (&json!("APP-7"), &json!("u2"))
+    );
     assert_eq!(
         by_token.1["data"]["issue"]["comments"][0]["text"],
         "Comment 2"
@@ -524,7 +547,7 @@ fn same_shapes_as_with_a_token() {
     sign_in();
     serve(&h, healthy);
     let (loaded, requests) = run(&h, "load", json!({}));
-    assert_eq!((loaded, requests.len()), (by_token.0, 5));
+    assert_eq!((loaded, requests.len()), (by_token.0, 6));
     let (shown, requests) = run(&h, "issue", json!({ "key": "APP-7" }));
     assert_eq!((shown, requests.len()), (by_token.1, 4));
 }
@@ -570,11 +593,37 @@ fn boards_with_and_without_sprints() {
             .filter(|(tool, _)| tool == "getJiraBoardIssueData")
             .map(|(_, inputs)| inputs["jql"].clone())
             .collect();
-        assert_eq!(asked, Vec::from_iter(jql), "{what}");
+        let of_parents = r#"parent in ("APP-7") AND issuetype in subTaskIssueTypes()"#;
+        let wanted = jql.map(|jql| match uses {
+            true => [jql.to_owned(), of_parents.to_owned()],
+            false => [jql.to_owned(), format!("{of_parents} AND ({jql})")],
+        });
+        assert_eq!(asked, Vec::from_iter(wanted.into_iter().flatten()), "{what}");
     }
     let strange = json!({ "values": [{ "id": "9) OR (1=1", "name": "A" }] });
     except(&h, "listJiraBoardSprints", Say::Data(strange));
     assert_eq!(load(&h)["error"], UNEXPECTED);
+}
+
+fn is_for_subtasks(inputs: &Value) -> bool {
+    inputs["jql"].as_str().unwrap().starts_with("parent in (")
+}
+
+#[test]
+fn a_board_opens_without_its_subtasks() {
+    let h = signed_in();
+    for (what, say, problem) in [
+        ("500", Say::Http(500, json!({})), "Jira returned error 500."),
+        ("odd", Say::Data(json!({ "isLast": true })), UNEXPECTED),
+    ] {
+        serve(&h, move |tool, inputs| match tool {
+            "getJiraBoardIssueData" if is_for_subtasks(inputs) => say.clone(),
+            _ => healthy(tool, inputs),
+        });
+        let r = load(&h);
+        assert_eq!(r["data"]["issues"].as_array().unwrap().len(), 2, "{what}: {r}");
+        assert_eq!(r["data"]["subtasksProblem"], problem, "{what}");
+    }
 }
 
 /// The page of a board with `total` cards that `inputs` asks for.
@@ -592,13 +641,16 @@ fn a_large_board_stops_at_1000_cards() {
     let h = signed_in();
     for (total, truncated) in [(1000, false), (1001, true)] {
         serve(&h, move |tool, inputs| match tool {
+            "getJiraBoardIssueData" if is_for_subtasks(inputs) => {
+                Say::Data(json!({ "issues": [], "isLast": true }))
+            }
             "getJiraBoardIssueData" => Say::Data(page_of(total, inputs)),
             _ => healthy(tool, inputs),
         });
         let (r, requests) = run(&h, "load", json!({}));
         assert_eq!(r["data"]["issues"].as_array().unwrap().len(), 1000);
         assert_eq!(r["data"]["truncated"], truncated, "{total}");
-        assert_eq!(requests.len(), 14, "{total}");
+        assert_eq!(requests.len(), 14 + 5, "{total}");
     }
 }
 
@@ -973,7 +1025,7 @@ fn an_expired_login_renews_once() {
             let (r, requests) = run(&h, "load", json!({}));
             assert_eq!(r, healthy_load, "{expired:?}");
             assert_eq!(renewals(&requests), 1, "{expired:?}");
-            assert!(requests.len() <= 5 + 4, "{expired:?}: {}", requests.len());
+            assert!(requests.len() <= 6 + 4, "{expired:?}: {}", requests.len());
             assert_eq!(value_of(&h, "jira-access"), format!("{ACCESS}2"));
             assert_eq!(value_of(&h, "jira-refresh"), format!("{REFRESH}{refresh}"));
         }
@@ -1043,7 +1095,7 @@ fn an_expired_login_renews_once() {
         }
     });
     let (r, requests) = run(&h, "load", json!({}));
-    assert_eq!(r["data"]["issues"].as_array().unwrap().len(), 2, "{r}");
+    assert_eq!(r["data"]["issues"].as_array().unwrap().len(), 3, "{r}");
     assert_eq!(renewals(&requests), 1);
 
     for renewal in [renewed_tokens(2), (400, json!({}))] {

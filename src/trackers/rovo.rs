@@ -317,7 +317,9 @@ impl Tracker for Rovo {
             Some(jql) => self.cards(board, &jql, &mut issues)?,
             None => false,
         };
-        Ok(jira::loaded(&config, sprints.as_deref(), issues, truncated))
+        let old = if sprints.is_some() { "" } else { KANBAN_JQL };
+        let problem = jira::add_subtasks(&mut issues, old, |jql, out| self.cards(board, jql, out))?;
+        Ok(jira::loaded(&config, sprints.as_deref(), issues, truncated, problem))
     }
 
     fn issue(&self, key: &str) -> Result<Value, Failure> {

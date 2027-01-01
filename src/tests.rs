@@ -60,6 +60,7 @@ fn respond(r: &HttpRequest, category: &str) -> Result<HttpResponse, openidea_plu
         }
         p if p.starts_with("/rest/software/1.0/board/5/sprint/9/issue") => ok(json!({ "issues": [issue("new")], "nextPageToken": "t+1", "isLast": false })),
         p if p.starts_with("/rest/software/1.0/board/6/issue") && p.contains("jql=") => ok(json!({ "issues": [issue("new")], "isLast": true })),
+        p if p.starts_with("/rest/api/3/search/jql?") => ok(json!({ "issues": [], "isLast": true })),
         p => panic!("unexpected request {p}"),
     }
 }

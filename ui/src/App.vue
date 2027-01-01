@@ -20,7 +20,7 @@ const appOf = (id) => apps.value.find((t) => t.id === id);
 const app = computed(() => appOf(appId.value));
 const tracker = computed(() => appOf(board.value?.tracker)?.name || "");
 const board = ref(null);
-const data = reactive({ columns: [], issues: [], sprint: "", usesSprints: true, truncated: false, current: "" });
+const data = reactive({ columns: [], issues: [], sprint: "", usesSprints: true, truncated: false, subtasksProblem: null, current: "" });
 const loaded = ref(false); // `data` holds the cards of `board`
 const signIn = ref(false); // asks a connected app for a new login
 const signing = createSignIn(call, wait);
@@ -655,6 +655,7 @@ def stripe_webhook(request):
       </header>
       <p v-if="error" class="alert" role="alert"><span>{{ error }}</span><span class="row"><button v-if="reload" type="button" class="link" @click="run(load)">Retry</button><button type="button" class="link" @click="error = ''; refocus($event.currentTarget)">Dismiss</button></span></p>
       <p v-if="data.truncated" class="notice">This board is large, so some cards aren't shown.</p>
+      <p v-if="data.subtasksProblem" class="notice">Some subtasks may be missing: {{ data.subtasksProblem }}</p>
       <p v-if="hidden" class="notice">Cards hidden because their status isn't mapped to a column: {{ hidden }}</p>
 
       <div v-if="drag.key" class="card ghost" aria-hidden="true" :style="{ left: `${drag.x}px`, top: `${drag.y}px` }"><span class="sum">{{ find(drag.key)?.summary }}</span><b>{{ drag.key }}</b></div>

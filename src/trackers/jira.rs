@@ -15,6 +15,8 @@ pub(super) const PAGE: usize = 100;
 pub(super) const MAX_PAGES: usize = 10;
 /// The cards of a board without sprints: old finished ones would only fill it up.
 pub(super) const KANBAN_JQL: &str = "statusCategory != Done OR updated >= -14d";
+/// Parents named in one query, which goes into an address.
+const MAX_PARENTS: usize = 200;
 /// Refused fields named in one message.
 const MAX_REFUSED: usize = 20;
 
@@ -148,7 +150,11 @@ impl Tracker for Jira {
                 )?;
             }
         }
-        Ok(loaded(&config, sprints.as_deref(), issues, truncated))
+        let old = if sprints.is_some() { "" } else { KANBAN_JQL };
+        let problem = add_subtasks(&mut issues, old, |jql, out| {
+            self.issues("/rest/api/3/search/jql", jql, out)
+        })?;
+        Ok(loaded(&config, sprints.as_deref(), issues, truncated, problem))
     }
 
     fn issue(&self, key: &str) -> Result<Value, Failure> {
@@ -215,6 +221,7 @@ pub(super) fn loaded(
     sprints: Option<&[Value]>,
     issues: Vec<Value>,
     truncated: bool,
+    problem: Option<String>,
 ) -> Value {
     let columns: Vec<Value> = array(&config["columnConfig"]["columns"])
         .iter()
@@ -228,7 +235,44 @@ pub(super) fn loaded(
         .flatten()
         .filter_map(|s| s["name"].as_str())
         .collect();
-    json!({ "columns": columns, "sprint": names.join(", "), "usesSprints": sprints.is_some(), "issues": issues, "truncated": truncated })
+    json!({ "columns": columns, "sprint": names.join(", "), "usesSprints": sprints.is_some(), "issues": issues,
+        "truncated": truncated, "subtasksProblem": problem })
+}
+
+/// Sprints of a team-managed project don't list their subtasks
+/// (https://jira.atlassian.com/browse/JRACLOUD-90892), so these are asked for by parent.
+/// `ask` is `issues` of the connection. Returns why some may be missing.
+pub(super) fn add_subtasks(
+    cards: &mut Vec<Value>,
+    filter: &str,
+    mut ask: impl FnMut(&str, &mut Vec<Value>) -> Result<bool, Failure>,
+) -> Result<Option<String>, Failure> {
+    let plain = |key: &&str| {
+        key.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    let parents: Vec<String> = cards
+        .iter()
+        .filter_map(|card| card["key"].as_str())
+        .filter(plain)
+        .map(|key| format!("\"{key}\""))
+        .collect();
+    for some in parents.chunks(MAX_PARENTS) {
+        let mut jql = format!(
+            "parent in ({}) AND issuetype in subTaskIssueTypes()",
+            some.join(", ")
+        );
+        if !filter.is_empty() {
+            jql.push_str(&format!(" AND ({filter})"));
+        }
+        match ask(&jql, cards) {
+            Ok(false) => {}
+            Ok(true) => return Ok(Some("There are too many.".into())),
+            Err(f) if f.status == 401 => return Err(f),
+            Err(f) => return Ok(Some(f.message)),
+        }
+    }
+    Ok(None)
 }
 
 /// Adds the cards that `out` doesn't have yet.
