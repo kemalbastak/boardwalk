@@ -15,7 +15,12 @@ required = ["project.read", "storage", "secrets"]
 # process:git: a branch per card. agents: prepare an unsent agent task.
 # net: grant only the hosts for the way you connect.
 # net:auth.atlassian.com: "Sign in with Jira". net:mcp.atlassian.com: cards when signed in that way.
-optional = ["net:*.atlassian.net", "net:api.linear.app", "net:auth.atlassian.com", "net:mcp.atlassian.com", "process:git", "agents"]
+# ide.commands: open the agent task from its card. process:claude: “Start in” set to Terminal.
+optional = ["net:*.atlassian.net", "net:api.linear.app", "net:auth.atlassian.com", "net:mcp.atlassian.com", "process:git", "agents", "ide.commands", "process:claude"]
+
+[capabilities.reasons]
+"ide.commands" = "Opens the agent task you started from a card. Boardwalk runs only this one action (agents.openTask). Without it, open the task yourself in the Agents window."
+"process:claude" = "Runs Claude Code in a terminal tab when you set “Start in” to Terminal. Without it, starting in the Agents window works as before."
 
 [[contributes.secrets]]
 name = "jira-auth"
