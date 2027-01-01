@@ -8,7 +8,7 @@
 ## Product
 
 - Build a task board plugin for [OpenIDEA](https://github.com/l0ng-ai/openidea), not a general agent plugin. OpenIDEA already has a built-in agent workspace.
-- The name is **Boardwalk**, without "for Jira", because it isn't only for Jira. The plugin ID is `kemalbastak.boardwalk`.
+- The name is **Boardwalk**, without "for Jira", because it isn't only for Jira. The plugin ID is `boardwalk`.
 - The interface is in English.
 - It works with more than one task app. **Jira Cloud and Linear** come first; **Trello and YouTrack** are planned.
 - Each project remembers its own task app and board.

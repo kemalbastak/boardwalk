@@ -10,7 +10,7 @@ Shows your board from Jira Cloud or Linear in OpenIDEA, as a board or as a sorta
 
 You need OpenIDEA 0.1.63 or later.
 
-With the package file, `boardwalk-0.1.2.oiplugin`, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
+With the package file, `boardwalk-1.0.0.oiplugin`, from the Releases page of this repository, you don't need Rust. Open Settings > Plugins, choose "Install Plugin from Package File…" in the gear menu and pick the file. The package is unsigned, so OpenIDEA warns you about that.
 
 To build it yourself instead, install Rust through rustup and run this in the project folder:
 
@@ -115,7 +115,7 @@ After a start, the card has a button to get back to it:
 
 - `src/`: Rust. `cargo test` runs against a mock IDE, a mock Jira and a mock Linear.
 - `ui/`: Vue. `cd ui && npm install && npm run dev` prints a local address that shows it in a browser with sample data. `npm test` runs the UI tests and `npm run build` writes to `web/`.
-- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/boardwalk-0.1.2.oiplugin`.
+- Package: `openidea-plugin build`, then `openidea-plugin pack --out dist/boardwalk-1.0.0.oiplugin`.
 
 ## Adding a task app
 
@@ -135,6 +135,6 @@ Jira Cloud and Linear, one account of each. Each project uses one board. No writ
 
 A board shows up to 1,000 cards and says when some are left out. On a Jira board with sprints, an API token loads up to 1,000 per active sprint, and a browser sign-in up to 1,000 in total. With an API token, Jira card lists use the new `/rest/software/1.0` addresses.
 
-The "Open agent task" button, the start in a terminal and Boardwalk's settings page haven't been tried in a running OpenIDEA.
+Dragging a card, the "Copy link" button, the "Open agent task" button, the start in a terminal and Boardwalk's settings page haven't been tried in a running OpenIDEA.
 
 Not affiliated with Atlassian or Linear.
